@@ -4,6 +4,8 @@ import catalogJson from "../../assets/chords/chord_strategy_A1.json";
 import { NativeMidi } from "./plugins/native-midi";
 import { bassPosition, chordDegree, compactPianoVoicing, fullChordShapes, guitarBarre, guitarDiagramStartFret, pianoVoicingRange, pitchClasses, threeNoteSubset, triadShapes, voiceLedPianoVoicing, type GuitarShape } from "./chord-diagrams";
 import { edgePath, edgePoint } from "./graph-edges";
+import { stepGraphForces } from "./graph-forces";
+import { insertionPositions } from "./graph-placement";
 import { nodeControls } from "./node-controls";
 import "./styles.css";
 
@@ -78,6 +80,7 @@ type LoopGraph = {
 type GraphHistoryEntry = {
   graph: LoopGraph;
   nodeOffsets: Record<number, { x: number; y: number }>;
+  reflowedNodeIds?: number[];
 };
 
 type SavedLoopRecord = {
@@ -3816,11 +3819,14 @@ function restoreGraphHistory(direction: "undo" | "redo"): void {
   if (!entry) return;
 
   const state = store.getState();
-  destination.push(graphHistoryEntry(state.graph));
+  destination.push({ ...graphHistoryEntry(state.graph), reflowedNodeIds: entry.reflowedNodeIds });
   if (graphSequence(entry.graph).length === 0) stopPerformLoop();
   trimNodeOffsets(entry.graph);
   for (const [id, offset] of Object.entries(entry.nodeOffsets)) {
-    if (!nodeOffsets[Number(id)]) nodeOffsets[Number(id)] = { ...offset };
+    if (!nodeOffsets[Number(id)] || entry.reflowedNodeIds?.includes(Number(id))) {
+      nodeOffsets[Number(id)] = { ...offset };
+      nodeVelocities[Number(id)] = { vx: 0, vy: 0 };
+    }
   }
   const selectedNode = entry.graph.nodes[entry.graph.selectedNodeId];
   const match = selectedNode ? findChordInCatalog(state.catalog, selectedNode.chordName) : null;
@@ -3845,11 +3851,7 @@ let forceRafId = 0;
 let forceSettled = false;
 let sceneFrameTime = performance.now();
 
-const FORCE_SPRING_K = 0.035;
-const FORCE_REPULSION = 6000;
-const FORCE_CENTER = 0.006;
-const FORCE_DAMPING = 0.80;
-const NODE_FLOAT_PIXELS = 2;
+const NODE_FLOAT_PIXELS = 4;
 
 function initMissingNodeOffsets(): void {
   const sequence = graphSequence(store.getState().graph);
@@ -3867,83 +3869,16 @@ function initMissingNodeOffsets(): void {
 }
 
 function stepForceSimulation(layout: StageLayout): number {
-  const cx = layout.centerX;
-  const cy = layout.centerY;
   const linkDist = Math.max(100, layout.centerRadius / sceneZoom * 2.8);
   const sequence = graphSequence(store.getState().graph);
-  if (sequence.length === 0) return 0;
-
-  const pos: Record<number, { x: number; y: number }> = {};
+  const radii: Record<number, number> = {};
+  const selectedId = store.getState().graph.selectedNodeId;
   for (const node of sequence) {
     if (!nodeOffsets[node.id]) nodeOffsets[node.id] = { x: (Math.random() - 0.5) * 60, y: (Math.random() - 0.5) * 60 };
-    const o = nodeOffsets[node.id];
-    pos[node.id] = { x: cx + o.x, y: cy + o.y };
-    if (!nodeVelocities[node.id]) nodeVelocities[node.id] = { vx: 0, vy: 0 };
+    radii[node.id] = Math.max(28, layout.centerRadius / sceneZoom * (node.id === selectedId ? 0.95 : 0.8))
+      + NODE_FLOAT_PIXELS * 2 / sceneZoom;
   }
-
-  const fx: Record<number, number> = {};
-  const fy: Record<number, number> = {};
-  for (const node of sequence) { fx[node.id] = 0; fy[node.id] = 0; }
-
-  // spring forces along each directed edge
-  for (const node of sequence) {
-    if (node.nextId === node.id) continue; // skip self-loop
-    const a = pos[node.id];
-    const b = pos[node.nextId];
-    if (!a || !b) continue;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dist = Math.hypot(dx, dy) || 0.01;
-    const delta = dist - linkDist;
-    const f = delta * FORCE_SPRING_K;
-    const ffx = (dx / dist) * f;
-    const ffy = (dy / dist) * f;
-    fx[node.id] += ffx;
-    fy[node.id] += ffy;
-    if (fx[node.nextId] !== undefined) { fx[node.nextId] -= ffx; fy[node.nextId] -= ffy; }
-  }
-
-  // repulsion between all pairs
-  for (let i = 0; i < sequence.length; i++) {
-    for (let j = i + 1; j < sequence.length; j++) {
-      const a = pos[sequence[i].id];
-      const b = pos[sequence[j].id];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist2 = Math.max(dx * dx + dy * dy, 1);
-      const dist = Math.sqrt(dist2);
-      const f = FORCE_REPULSION / dist2;
-      fx[sequence[i].id] -= (dx / dist) * f;
-      fy[sequence[i].id] -= (dy / dist) * f;
-      fx[sequence[j].id] += (dx / dist) * f;
-      fy[sequence[j].id] += (dy / dist) * f;
-    }
-  }
-
-  // centering toward centroid
-  let sumX = 0;
-  let sumY = 0;
-  for (const node of sequence) { sumX += pos[node.id].x; sumY += pos[node.id].y; }
-  const centX = sumX / sequence.length;
-  const centY = sumY / sequence.length;
-  for (const node of sequence) {
-    fx[node.id] += (cx - centX) * FORCE_CENTER;
-    fy[node.id] += (cy - centY) * FORCE_CENTER;
-  }
-
-  // integrate velocities and positions; return total kinetic energy
-  let totalKE = 0;
-  for (const node of sequence) {
-    if (node.id === forcePinnedNodeId) { nodeVelocities[node.id] = { vx: 0, vy: 0 }; continue; }
-    const vel = nodeVelocities[node.id]!;
-    vel.vx = (vel.vx + fx[node.id]) * FORCE_DAMPING;
-    vel.vy = (vel.vy + fy[node.id]) * FORCE_DAMPING;
-    totalKE += vel.vx * vel.vx + vel.vy * vel.vy;
-    const o = nodeOffsets[node.id]!;
-    o.x += vel.vx;
-    o.y += vel.vy;
-  }
-  return totalKE;
+  return stepGraphForces(sequence, nodeOffsets, nodeVelocities, linkDist, radii, forcePinnedNodeId);
 }
 
 function runForceLoop(): void {
@@ -3957,18 +3892,19 @@ function runForceLoop(): void {
     const ke = simulate
       ? stepForceSimulation(layout) : 0;
     if (simulate && ke <= 0.05) forceSettled = true;
-    if (panAnimation) {
-      const t = clamp((now - panAnimation.startMs) / 220, 0, 1);
+    if (viewportAnimation) {
+      const t = reducedMotion.matches ? 1 : clamp((now - viewportAnimation.startMs) / 220, 0, 1);
       const eased = 1 - Math.pow(1 - t, 3);
-      scenePan.x = panAnimation.from.x + (panAnimation.to.x - panAnimation.from.x) * eased;
-      scenePan.y = panAnimation.from.y + (panAnimation.to.y - panAnimation.from.y) * eased;
+      scenePan.x = viewportAnimation.from.x + (viewportAnimation.to.x - viewportAnimation.from.x) * eased;
+      scenePan.y = viewportAnimation.from.y + (viewportAnimation.to.y - viewportAnimation.from.y) * eased;
+      sceneZoom = viewportAnimation.from.zoom + (viewportAnimation.to.zoom - viewportAnimation.from.zoom) * eased;
       if (t === 1) {
-        panAnimation = null;
+        viewportAnimation = null;
         saveInteractionState();
       }
     }
     paintScene(canvas);
-    if (!reducedMotion.matches || ke > 0.05 || hasActivePulses(now) || hasActiveTransitions(now) || panAnimation) requestSceneFrame();
+    if (!reducedMotion.matches || ke > 0.05 || hasActivePulses(now) || hasActiveTransitions(now) || viewportAnimation) requestSceneFrame();
   }
 }
 
@@ -4562,7 +4498,23 @@ function buildGraphNodeViews(state: AppState, layout: StageLayout): GraphNodeVie
   return views;
 }
 
-function panTowardsNode(canvas: HTMLCanvasElement, nodeId: number, amount = 0.88): void {
+function animateViewport(target: Viewport): void {
+  if (reducedMotion.matches) {
+    viewportAnimation = null;
+    scenePan = { x: target.x, y: target.y };
+    sceneZoom = target.zoom;
+    saveInteractionState();
+  } else {
+    viewportAnimation = {
+      from: { ...scenePan, zoom: sceneZoom },
+      to: target,
+      startMs: performance.now(),
+    };
+  }
+  requestSceneFrame();
+}
+
+function panTowardsNode(canvas: HTMLCanvasElement, nodeId: number, amount = 0.88, zoom = sceneZoom): void {
   const offset = nodeOffsets[nodeId];
   if (!offset) {
     return;
@@ -4576,26 +4528,15 @@ function panTowardsNode(canvas: HTMLCanvasElement, nodeId: number, amount = 0.88
   const startPanX = scenePan.x;
   const startPanY = scenePan.y;
   // Centering the node means moving scene pan toward the inverse node offset.
-  const targetPanX = -offset.x * sceneZoom;
-  const targetPanY = -offset.y * sceneZoom;
+  const targetPanX = -offset.x * zoom;
+  const targetPanY = -offset.y * zoom;
   const panAmount = clamp(amount, 0, 1);
   const endPanX = startPanX + (targetPanX - startPanX) * panAmount;
   const endPanY = startPanY + (targetPanY - startPanY) * panAmount;
-  if (reducedMotion.matches) {
-    scenePan = { x: endPanX, y: endPanY };
-    saveInteractionState();
-  } else {
-    panAnimation = {
-      from: { x: startPanX, y: startPanY },
-      to: { x: endPanX, y: endPanY },
-      startMs: performance.now(),
-    };
-  }
-  requestSceneFrame();
+  animateViewport({ x: endPanX, y: endPanY, zoom });
 }
 
 function centerGraph(): void {
-  panAnimation = null;
   const state = store.getState();
   const sequence = graphSequence(state.graph);
   const offsets = sequence.map((node) => nodeOffsets[node.id] ?? { x: 0, y: 0 });
@@ -4603,6 +4544,7 @@ function centerGraph(): void {
   const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return;
   const radius = Math.max(28, Math.min(rect.width, rect.height) * 0.14);
   const radii = sequence.map((node) => node.id === state.expandedNodeId
     ? Math.max(radius, Math.min(rect.width, rect.height) * 0.44) : radius);
@@ -4610,11 +4552,8 @@ function centerGraph(): void {
   const maxX = Math.max(...offsets.map((point, index) => point.x + radii[index])) + 30;
   const minY = Math.min(...offsets.map((point, index) => point.y - radii[index])) - 30;
   const maxY = Math.max(...offsets.map((point, index) => point.y + radii[index])) + 30;
-  sceneZoom = clamp(Math.min((rect.width - 24) / (maxX - minX), (rect.height - 70) / (maxY - minY), 1.25), 0.30, 1.85);
-  scenePan.x = -(minX + maxX) * sceneZoom / 2;
-  scenePan.y = -(minY + maxY) * sceneZoom / 2;
-  saveInteractionState();
-  redrawCanvasOnly(canvas);
+  const zoom = clamp(Math.min((rect.width - 24) / (maxX - minX), (rect.height - 70) / (maxY - minY), 1.25), 0.30, 1.85);
+  animateViewport({ x: -(minX + maxX) * zoom / 2, y: -(minY + maxY) * zoom / 2, zoom });
 }
 
 function constrainGraphViewport(state: AppState, layout: StageLayout): void {
@@ -5054,7 +4993,8 @@ let resizeObserver: ResizeObserver | null = null;
 let pressContext: GestureContext | null = null;
 let webglUnavailable = false;
 const FORCE_CANVAS_RENDERER = true;
-let panAnimation: { from: { x: number; y: number }; to: { x: number; y: number }; startMs: number } | null = null;
+type Viewport = { x: number; y: number; zoom: number };
+let viewportAnimation: { from: Viewport; to: Viewport; startMs: number } | null = null;
 let modalTriggerKey: string | null = null;
 
 function selectGraphNode(nodeId: number, expandIfSelected = false): void {
@@ -5079,12 +5019,12 @@ function selectGraphNode(nodeId: number, expandIfSelected = false): void {
     if (canvas) {
       const rect = canvas.getBoundingClientRect();
       const diameter = Math.min(rect.width, rect.height) * 0.88;
-      if (window.matchMedia("(max-width: 700px)").matches) {
-        sceneZoom = 1;
-      } else if (diameter > 0) {
-        sceneZoom = clamp(Math.min(sceneZoom, (rect.width - 32) / diameter, (rect.height - 110) / diameter), 0.30, 1.85);
-      }
-      panTowardsNode(canvas, nodeId, 1);
+      const zoom = window.matchMedia("(max-width: 700px)").matches
+        ? 1
+        : diameter > 0
+          ? clamp(Math.min(sceneZoom, (rect.width - 32) / diameter, (rect.height - 110) / diameter), 0.30, 1.85)
+          : sceneZoom;
+      panTowardsNode(canvas, nodeId, 1, zoom);
     }
   }
 }
@@ -5154,13 +5094,21 @@ function addNode(nodeId = store.getState().graph.selectedNodeId): void {
   const previousCount = graphSequence(state.graph).length;
   const insertedNodeId = state.graph.nextNodeId;
   const graph = addAfterSelected({ ...state.graph, selectedNodeId: nodeId }, sourceChordName);
-  // Keep inserted nodes separate even when playback freezes the force layout.
-  const predOffset = nodeOffsets[previousSelectedId] ?? { x: 0, y: 0 };
-  nodeOffsets[insertedNodeId] = {
-    x: predOffset.x + 120,
-    y: predOffset.y + (previousCount % 2 === 0 ? 50 : -50),
-  };
-  nodeVelocities[insertedNodeId] = { vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.5) * 4 };
+  initMissingNodeOffsets();
+  const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
+  const rect = canvas?.getBoundingClientRect();
+  const nodeRadius = rect ? Math.max(28, Math.min(rect.width, rect.height) * 0.14 * 0.95) : 50;
+  const positions = insertionPositions(
+    graphSequence(state.graph), nodeOffsets, previousSelectedId, insertedNodeId, Math.max(120, nodeRadius * 2.4),
+  );
+  const reflowedNodeIds = Object.keys(positions).map(Number).filter((id) => id !== insertedNodeId);
+  if (reflowedNodeIds.length) {
+    pendingGraphHistoryEntry = { ...graphHistoryEntry(state.graph), reflowedNodeIds };
+  }
+  for (const [id, position] of Object.entries(positions)) {
+    nodeOffsets[Number(id)] = position;
+    nodeVelocities[Number(id)] = { vx: 0, vy: 0 };
+  }
   trimNodeOffsets(graph);
   saveGraph(graph);
   const nextCount = graphSequence(graph).length;
@@ -5178,7 +5126,6 @@ function addNode(nodeId = store.getState().graph.selectedNodeId): void {
     `[ui] add node id=${insertedNodeId} after=${previousSelectedId} chord="${sourceChordName}" count ${previousCount}->${nextCount}`,
   );
 
-  const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
   if (canvas) {
     centerGraph();
   }
@@ -5322,6 +5269,7 @@ function clearWorkspace(): void {
   for (const key of Object.keys(nodeOffsets)) {
     delete nodeOffsets[Number(key)];
   }
+  viewportAnimation = null;
   sceneZoom = 1;
   scenePan = { x: 0, y: 0 };
 
@@ -5489,6 +5437,7 @@ function loadSavedLoopState(loopId: string): void {
   }
   trimNodeOffsets(graph);
 
+  viewportAnimation = null;
   sceneZoom = clamp(Number(loop.sceneZoom) || 1, 0.30, 1.85);
   scenePan = {
     x: Number(loop.scenePan?.x) || 0,
@@ -6381,34 +6330,34 @@ function bindSavedLoopsPanel(shell: HTMLElement): void {
 function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
-    panAnimation = null;
     const rect = canvas.getBoundingClientRect();
     const pointerX = event.clientX - rect.left;
     const pointerY = event.clientY - rect.top;
-    const oldZoom = sceneZoom;
+    const currentTarget = viewportAnimation?.to ?? { ...scenePan, zoom: sceneZoom };
+    const oldZoom = currentTarget.zoom;
     const zoomDirection = event.deltaY > 0 ? -0.06 : 0.06;
-    const newZoom = clamp(sceneZoom + zoomDirection, 0.30, 1.85);
+    const newZoom = clamp(oldZoom + zoomDirection, 0.30, 1.85);
     if (newZoom === oldZoom) {
       return;
     }
 
     // Keep the content under the cursor stable while zooming.
-    const centerX = rect.width * 0.5 + scenePan.x;
-    const centerY = rect.height * 0.5 + scenePan.y;
+    const centerX = rect.width * 0.5 + currentTarget.x;
+    const centerY = rect.height * 0.5 + currentTarget.y;
     const ratio = newZoom / oldZoom;
-    scenePan.x += (pointerX - centerX) * (1 - ratio);
-    scenePan.y += (pointerY - centerY) * (1 - ratio);
-
-    sceneZoom = newZoom;
-    saveInteractionState();
-    redrawCanvasOnly(canvas);
+    animateViewport({
+      x: currentTarget.x + (pointerX - centerX) * (1 - ratio),
+      y: currentTarget.y + (pointerY - centerY) * (1 - ratio),
+      zoom: newZoom,
+    });
   }, { passive: false });
 
   const activePointers = new Map<number, { x: number; y: number }>();
   let prevPinchDist = 0;
 
   canvas.addEventListener("pointerdown", (event) => {
-    panAnimation = null;
+    if (viewportAnimation) saveInteractionState();
+    viewportAnimation = null;
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
     if (activePointers.size === 2) {
@@ -6550,6 +6499,7 @@ function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
     const point = pointerToCanvas(canvas, event);
     if (pressContext.mode === "drag-node") {
       forcePinnedNodeId = null;
+      redrawCanvasOnly(canvas);
       const draggedNodeId = pressContext.targetNodeId;
       if (draggedNodeId !== null && pressContext.moved) {
         const finalOffset = nodeOffsets[draggedNodeId] ?? { x: 0, y: 0 };
@@ -6604,6 +6554,7 @@ function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
     }
     if (pressContext.longPressTimer !== null) window.clearTimeout(pressContext.longPressTimer);
     forcePinnedNodeId = null;
+    redrawCanvasOnly(canvas);
     if (canvas.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
     }
