@@ -489,5 +489,146 @@
         }
       ]
     }
+  ],
+  "styles": [
+        {
+          "id": "pop",
+          "name": "Pop / Rock",
+          "description": "Familiar major and minor chords, plus a few borrowed and suspended colours.",
+          "families": [
+            {
+              "name": "Basics",
+              "description": "Common chords built from the major scale.",
+              "chords": [
+                {"id":"pop-basics-i","numeral":"I","full_name":"C","root":"C","intervals":[1,5,8]},
+                {"id":"pop-basics-ii","numeral":"ii","full_name":"Dm","root":"D","intervals":[1,4,8]},
+                {"id":"pop-basics-iii","numeral":"iii","full_name":"Em","root":"E","intervals":[1,4,8]},
+                {"id":"pop-basics-iv","numeral":"IV","full_name":"F","root":"F","intervals":[1,5,8]},
+                {"id":"pop-basics-v","numeral":"V","full_name":"G","root":"G","intervals":[1,5,8]},
+                {"id":"pop-basics-vi","numeral":"vi","full_name":"Am","root":"A","intervals":[1,4,8]}
+              ]
+            },
+            {
+              "name": "Borrowed",
+              "description": "Borrowed from the parallel minor for a different shade.",
+              "chords": [
+                {"id":"pop-borrowed-i","numeral":"i","full_name":"Cm","root":"C","intervals":[1,4,8]},
+                {"id":"pop-borrowed-biii","numeral":"bIII","full_name":"Eb","root":"Eb","intervals":[1,5,8]},
+                {"id":"pop-borrowed-iv","numeral":"iv","full_name":"Fm","root":"F","intervals":[1,4,8]},
+                {"id":"pop-borrowed-bvi","numeral":"bVI","full_name":"Ab","root":"Ab","intervals":[1,5,8]},
+                {"id":"pop-borrowed-bvii","numeral":"bVII","full_name":"Bb","root":"Bb","intervals":[1,5,8]}
+              ]
+            },
+            {
+              "name": "Sus & add",
+              "description": "Suspended chords replace the third; add chords keep it and add a note.",
+              "chords": [
+                {"id":"pop-sus-i2","numeral":"Isus2","full_name":"Csus2","root":"C","intervals":[1,3,8]},
+                {"id":"pop-sus-i4","numeral":"Isus4","full_name":"Csus4","root":"C","intervals":[1,6,8]},
+                {"id":"pop-add-i9","numeral":"Iadd9","full_name":"Cadd9","root":"C","intervals":[1,5,8,15]},
+                {"id":"pop-add-iv9","numeral":"IVadd9","full_name":"Fadd9","root":"F","intervals":[1,5,8,15]},
+                {"id":"pop-sus-v4","numeral":"Vsus4","full_name":"Gsus4","root":"G","intervals":[1,6,8]},
+                {"id":"pop-add-v9","numeral":"Vadd9","full_name":"Gadd9","root":"G","intervals":[1,3,5,8]}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "jazz",
+          "name": "Jazz",
+          "description": "Explore sevenths, extensions and chords that lead into a new destination.",
+          "families": [
+            {
+              "name": "Sevenths",
+              "description": "Try ii7 - V7 - Imaj7 for a common ii-V-I movement.",
+              "chords": [
+                {"id":"jazz-seven-i","numeral":"Imaj7","full_name":"Cmaj7","root":"C","intervals":[1,5,8,12]},
+                {"id":"jazz-seven-ii","numeral":"ii7","full_name":"Dm7","root":"D","intervals":[1,4,8,11]},
+                {"id":"jazz-seven-iii","numeral":"iii7","full_name":"Em7","root":"E","intervals":[1,4,8,11]},
+                {"id":"jazz-seven-iv","numeral":"IVmaj7","full_name":"Fmaj7","root":"F","intervals":[1,5,8,12]},
+                {"id":"jazz-seven-v","numeral":"V7","full_name":"G7","root":"G","intervals":[1,5,8,11]},
+                {"id":"jazz-seven-vi","numeral":"vi7","full_name":"Am7","root":"A","intervals":[1,4,8,11]},
+                {"id":"jazz-seven-vii","numeral":"viiø7","full_name":"Bm7b5","root":"B","intervals":[1,4,7,11]}
+              ]
+            },
+            {
+              "name": "Extensions",
+              "description": "Ninths and thirteenths add notes above a seventh chord.",
+              "chords": [
+                {"id":"jazz-ext-i","numeral":"Imaj9","full_name":"Cmaj9","root":"C","intervals":[1,5,8,12,15]},
+                {"id":"jazz-ext-ii","numeral":"ii9","full_name":"Dm9","root":"D","intervals":[1,4,8,11,15]},
+                {"id":"jazz-ext-v9","numeral":"V9","full_name":"G9","root":"G","intervals":[1,5,8,11,15]},
+                {"id":"jazz-ext-v13","numeral":"V13","full_name":"G13","root":"G","intervals":[1,5,8,11,15,22]},
+                {"id":"jazz-ext-vi","numeral":"vi9","full_name":"Am9","root":"A","intervals":[1,4,8,11,15]}
+              ]
+            },
+            {
+              "name": "Approaches",
+              "description": "Secondary dominants and substitutes can pull toward another chord.",
+              "chords": [
+                {"id":"jazz-approach-v-ii","numeral":"V7/ii","full_name":"A7","root":"A","intervals":[1,5,8,11]},
+                {"id":"jazz-approach-v-v","numeral":"V7/V","full_name":"D7","root":"D","intervals":[1,5,8,11]},
+                {"id":"jazz-approach-v-vi","numeral":"V7/vi","full_name":"E7","root":"E","intervals":[1,5,8,11]},
+                {"id":"jazz-approach-sub-v","numeral":"bII7","full_name":"Db7","root":"Db","intervals":[1,5,8,11]},
+                {"id":"jazz-approach-dim","numeral":"vii°7","full_name":"Bdim7","root":"B","intervals":[1,4,7,10]}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "minor",
+          "name": "Minor / Modal",
+          "description": "Explore minor harmony and a few Dorian and Mixolydian colours.",
+          "families": [
+            {
+              "name": "Natural minor",
+              "description": "Chords from the natural minor scale around the central tone.",
+              "chords": [
+                {"id":"minor-natural-i","numeral":"i","full_name":"Cm","root":"C","intervals":[1,4,8]},
+                {"id":"minor-natural-ii","numeral":"ii°","full_name":"Ddim","root":"D","intervals":[1,4,7]},
+                {"id":"minor-natural-iii","numeral":"bIII","full_name":"Eb","root":"Eb","intervals":[1,5,8]},
+                {"id":"minor-natural-iv","numeral":"iv","full_name":"Fm","root":"F","intervals":[1,4,8]},
+                {"id":"minor-natural-v","numeral":"v","full_name":"Gm","root":"G","intervals":[1,4,8]},
+                {"id":"minor-natural-vi","numeral":"bVI","full_name":"Ab","root":"Ab","intervals":[1,5,8]},
+                {"id":"minor-natural-vii","numeral":"bVII","full_name":"Bb","root":"Bb","intervals":[1,5,8]}
+              ]
+            },
+            {
+              "name": "Harmonic minor",
+              "description": "A raised seventh gives the dominant a stronger pull back to minor.",
+              "chords": [
+                {"id":"minor-harmonic-i","numeral":"i","full_name":"Cm","root":"C","intervals":[1,4,8]},
+                {"id":"minor-harmonic-imaj7","numeral":"i(maj7)","full_name":"Cm(maj7)","root":"C","intervals":[1,4,8,12]},
+                {"id":"minor-harmonic-iv","numeral":"iv","full_name":"Fm","root":"F","intervals":[1,4,8]},
+                {"id":"minor-harmonic-v","numeral":"V","full_name":"G","root":"G","intervals":[1,5,8]},
+                {"id":"minor-harmonic-v7","numeral":"V7","full_name":"G7","root":"G","intervals":[1,5,8,11]},
+                {"id":"minor-harmonic-vii","numeral":"vii°7","full_name":"Bdim7","root":"B","intervals":[1,4,7,10]}
+              ]
+            },
+            {
+              "name": "Dorian",
+              "description": "Minor with a raised sixth: try i - IV.",
+              "chords": [
+                {"id":"minor-dorian-i","numeral":"i","full_name":"Cm","root":"C","intervals":[1,4,8]},
+                {"id":"minor-dorian-ii","numeral":"ii","full_name":"Dm","root":"D","intervals":[1,4,8]},
+                {"id":"minor-dorian-iv","numeral":"IV","full_name":"F","root":"F","intervals":[1,5,8]},
+                {"id":"minor-dorian-v","numeral":"v","full_name":"Gm","root":"G","intervals":[1,4,8]},
+                {"id":"minor-dorian-vi","numeral":"viø7","full_name":"Am7b5","root":"A","intervals":[1,4,7,11]},
+                {"id":"minor-dorian-vii","numeral":"bVII","full_name":"Bb","root":"Bb","intervals":[1,5,8]}
+              ]
+            },
+            {
+              "name": "Mixolydian",
+              "description": "Major with a lowered seventh: try I - bVII - IV.",
+              "chords": [
+                {"id":"minor-mixo-i","numeral":"I","full_name":"C","root":"C","intervals":[1,5,8]},
+                {"id":"minor-mixo-i7","numeral":"I7","full_name":"C7","root":"C","intervals":[1,5,8,11]},
+                {"id":"minor-mixo-iv","numeral":"IV","full_name":"F","root":"F","intervals":[1,5,8]},
+                {"id":"minor-mixo-v","numeral":"v","full_name":"Gm","root":"G","intervals":[1,4,8]},
+                {"id":"minor-mixo-vii","numeral":"bVII","full_name":"Bb","root":"Bb","intervals":[1,5,8]}
+              ]
+        }
+      ]
+    }
   ]
 }

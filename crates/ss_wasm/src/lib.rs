@@ -10,6 +10,7 @@ fn js_err<E: ToString>(err: E) -> JsValue {
 }
 
 #[wasm_bindgen]
+/// Validates the Rust catalog schema; its intervals are one-based major-scale degrees.
 pub fn validate_chord_catalog(json: &str) -> Result<(), JsValue> {
     service::validate_catalog(&CatalogValidationRequest {
         json: json.to_string(),
@@ -19,6 +20,7 @@ pub fn validate_chord_catalog(json: &str) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen]
+/// Validates the same Rust catalog schema as `validate_chord_catalog`.
 pub fn validate_chord_catalog_enveloped(json: &str) -> Result<JsValue, JsValue> {
     let response = service::validate_catalog_enveloped(&CatalogValidationRequest {
         json: json.to_string(),
@@ -29,6 +31,7 @@ pub fn validate_chord_catalog_enveloped(json: &str) -> Result<JsValue, JsValue> 
 }
 
 #[wasm_bindgen]
+/// Resolves a Rust chord definition, whose intervals are one-based major-scale degrees.
 pub fn resolve_chord_json(
     chord_json: &str,
     central_tone: &str,
@@ -45,6 +48,7 @@ pub fn resolve_chord_json(
 }
 
 #[wasm_bindgen]
+/// Returns the v1 envelope for the same Rust chord input as `resolve_chord_json`.
 pub fn resolve_chord_json_enveloped(
     chord_json: &str,
     central_tone: &str,

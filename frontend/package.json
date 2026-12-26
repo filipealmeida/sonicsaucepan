@@ -5,10 +5,16 @@
   "scripts": {
     "dev": "vite",
     "postinstall": "node scripts/patch-capacitor-java.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:production": "npm run check:build && SMOKE_PRODUCTION=1 playwright test",
+    "typecheck": "tsc --noEmit",
     "build": "vite build",
+    "check:build": "npm run typecheck && npm run build",
+    "check:android": "npm run typecheck && npm run android:sync && cd android && ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease",
     "preview": "vite preview",
     "capacitor:patch-java": "node scripts/patch-capacitor-java.mjs",
-    "android:sync": "npm run build && npx cap sync android && npm run capacitor:patch-java",
+    "android:sync": "vite build --base=./ && npx cap sync android && npm run capacitor:patch-java",
     "android:open": "npx cap open android",
     "android:apk:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "android:apk:release": "npm run android:sync && cd android && ./gradlew assembleRelease",
@@ -22,6 +28,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "7.4.3",
+    "@playwright/test": "^1.66.1",
     "typescript": "^5.9.2",
     "vite": "^6.1.0"
   }

@@ -1,0 +1,192 @@
+[
+  {
+    "name": "C catalog root",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "C",
+          "midi_notes": [
+            60,
+            64,
+            67
+          ],
+          "pitch_classes": [
+            "C",
+            "E",
+            "G"
+          ],
+          "source": "Relative"
+        }
+      }
+    }
+  },
+  {
+    "name": "transposed rootless catalog chord",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "C",
+          "midi_notes": [
+            62,
+            66,
+            69
+          ],
+          "pitch_classes": [
+            "D",
+            "FS",
+            "A"
+          ],
+          "source": "Relative"
+        }
+      }
+    }
+  },
+  {
+    "name": "same values mean different sevenths",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "Cmaj7",
+          "midi_notes": [
+            60,
+            64,
+            67,
+            71
+          ],
+          "pitch_classes": [
+            "C",
+            "E",
+            "G",
+            "B"
+          ],
+          "source": "Fixed"
+        }
+      }
+    }
+  },
+  {
+    "name": "explicit root and compound seventh",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "Dmaj9",
+          "midi_notes": [
+            62,
+            66,
+            69,
+            73,
+            76
+          ],
+          "pitch_classes": [
+            "D",
+            "FS",
+            "A",
+            "CS",
+            "E"
+          ],
+          "source": "Fixed"
+        }
+      }
+    }
+  },
+  {
+    "name": "first inversion",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "C/E",
+          "midi_notes": [
+            64,
+            67,
+            72
+          ],
+          "pitch_classes": [
+            "E",
+            "G",
+            "C"
+          ],
+          "source": "Fixed"
+        }
+      }
+    }
+  },
+  {
+    "name": "legacy Bdim7",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "Bdim7",
+          "midi_notes": [
+            71,
+            76,
+            82,
+            88
+          ],
+          "pitch_classes": [
+            "B",
+            "E",
+            "AS",
+            "E"
+          ],
+          "source": "Fixed"
+        }
+      }
+    }
+  },
+  {
+    "name": "transposed legacy Bdim7",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "Bdim7",
+          "midi_notes": [
+            61,
+            66,
+            72,
+            78
+          ],
+          "pitch_classes": [
+            "CS",
+            "FS",
+            "C",
+            "FS"
+          ],
+          "source": "Relative"
+        }
+      }
+    }
+  },
+  {
+    "name": "legacy G7add9",
+    "response": {
+      "api_version": "1.0.0",
+      "payload": {
+        "resolved": {
+          "full_name": "G7add9",
+          "midi_notes": [
+            67,
+            71,
+            74,
+            79,
+            86
+          ],
+          "pitch_classes": [
+            "G",
+            "B",
+            "D",
+            "G",
+            "D"
+          ],
+          "source": "Fixed"
+        }
+      }
+    }
+  }
+]

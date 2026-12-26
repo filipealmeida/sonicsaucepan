@@ -21,6 +21,7 @@ pub struct ChordDefinition {
     pub full_name: String,
     #[serde(default)]
     pub numeral: Option<String>,
+    /// One-based degrees in the root's major scale, not frontend semitone offsets.
     #[serde(default)]
     pub intervals: Option<Vec<u8>>,
     #[serde(default)]
@@ -355,6 +356,24 @@ mod tests {
 
         assert_eq!(resolved.source, ChordSource::Relative);
         assert_eq!(resolved.midi_notes, vec![62, 66, 69, 73]);
+    }
+
+    #[test]
+    fn core_interval_boundary_is_scale_degree_based_not_frontend_semitones() {
+        assert_eq!(degree_to_semitones(7).expect("seventh degree"), 11);
+        assert_eq!(degree_to_semitones(8).expect("octave degree"), 12);
+
+        let core_major_seventh = ChordDefinition {
+            full_name: "Cmaj7".to_string(),
+            numeral: None,
+            intervals: Some(vec![1, 3, 5, 7]),
+            root: Some("C".to_string()),
+            midi_notes: None,
+        };
+        let resolved = core_major_seventh
+            .resolve(ResolveContext::default())
+            .expect("core chord should resolve");
+        assert_eq!(resolved.midi_notes, vec![60, 64, 67, 71]);
     }
 
     #[test]

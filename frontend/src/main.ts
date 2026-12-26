@@ -1,219 +1,30 @@
+import { WebGlStage } from "./webgl-stage";
+import { createInitialGraph, createEmptyGraph, graphHeadIds, normalizeGraphHeads, collectReachableNodeIds, setNodeAsGraphHead, graphSequence, progressionGroups, findPredecessor, addAfterSelected, removeSelected, nextSelected } from "./loop-graph";
+import { pianoDiagram, pianoVoicingDiagram, guitarDiagram } from "./diagram-rendering";
+import { buildSettingsPanel } from "./settings-modal";
+import { escapeAttr, escapeHtml } from "./html";
+import { collectWebMidiPorts, normalizeMidiPortName, resolveMidiOutput, type MidiAccessLike } from "./midi-ports";
+import { playMetronomeClick, playMetronomeDrums } from "./metronome-audio";
+import { makeSegments, pointInRingSegment, type Segment, type StageLayout, type SceneGeometry } from "./graph-geometry";
+import type { AppSettings, AppState, BassPresetOption, CustomChordInputKind, EffectOption, GraphHistoryEntry, GraphNode, GraphNodeType, GraphNodeTypeConfig, LoopGraph, MetronomeBeatOption, MetronomeSoundOption, MidiPortOption, PersistedInteractionState, SavedLoopRecord, TimeSignatureOption, WaveformOption } from "./app-state";
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { createStore } from "zustand/vanilla";
 import catalogJson from "../../assets/chords/chord_strategy_A1.json";
 import { NativeMidi } from "./plugins/native-midi";
-import { bassPosition, chordDegree, compactPianoVoicing, fullChordShapes, guitarBarre, guitarDiagramStartFret, pianoVoicingRange, pitchClasses, threeNoteSubset, triadShapes, voiceLedPianoVoicing, type GuitarShape } from "./chord-diagrams";
+import { CENTRAL_TONES, normalizeCentralTone, noteToSemitone, semitoneToNote, transposeNoteName, transposeCatalogForCentralTone, catalogForStyles, findChordInCatalog, frontendCatalogMidi, tonesToMidi, identifyLegacyChords, styleAvailabilityMessage, styleSelection, transposedNodeChordName, type ChordCatalog, type ChordEntry, type ChordFamily, type ChordStyle } from "./chord-catalog";
+import { bassPosition, chordDegree, compactPianoVoicing, fullChordShapes, guitarBarre, pitchClasses, threeNoteSubset, triadShapes, voiceLedPianoVoicing, type GuitarShape } from "./chord-diagrams";
 import { edgePath, edgePoint } from "./graph-edges";
 import { stepGraphForces } from "./graph-forces";
 import { insertionPositions } from "./graph-placement";
 import { nodeControls } from "./node-controls";
+import { readStored, writeStored, sanitizeGraph, sanitizeSettings, sanitizeInteraction, sanitizePanels, sanitizeSavedLoops } from "./persistence";
 import "./styles.css";
-
-type ChordEntry = {
-  numeral?: string;
-  full_name: string;
-  intervals?: Array<number | string>;
-  root?: string | null;
-  tones?: string[];
-};
-
-type ChordFamily = {
-  name: string;
-  chords: ChordEntry[];
-};
-
-type ChordCatalog = {
-  families: ChordFamily[];
-};
-
-type GraphNodeType = "chord-selection";
-
-type CustomChordInputKind = "tones" | "midi";
-
-type GraphNodeAction = "add-after" | "remove-selected" | "cycle-selection";
-
-type GraphNodeRenderStyle = {
-  edgeStroke: string;
-  edgeArrowFill: string;
-  returnStroke: string;
-  returnArrowFill: string;
-  nodeStroke: string;
-  headNodeStroke: string;
-  nodeTextFill: string;
-};
-
-type GraphNodeTypeConfig = {
-  label: string;
-  icon: string;
-  allowedActions: GraphNodeAction[];
-  actionSymbols: {
-    add: string;
-    remove: string;
-  };
-  renderStyle: GraphNodeRenderStyle;
-};
-
-type GraphNode = {
-  id: number;
-  type: GraphNodeType;
-  chordName: string;
-  beatsPerChordOverride?: number | null;
-  muted?: boolean;
-  waveformOverride?: WaveformOption | null;
-  effectsOverride?: EffectOption | null;
-  bassPresetOverride?: BassPresetOption | null;
-  customChordEnabled?: boolean;
-  customChordInputKind?: CustomChordInputKind;
-  customChordRawInput?: string;
-  customChordTransposeWithCentralTone?: boolean;
-  nextId: number;
-};
-
-type LoopGraph = {
-  headId: number;
-  headIds?: number[];
-  selectedNodeId: number;
-  nextNodeId: number;
-  nodes: Record<number, GraphNode>;
-};
-
-type GraphHistoryEntry = {
-  graph: LoopGraph;
-  nodeOffsets: Record<number, { x: number; y: number }>;
-  reflowedNodeIds?: number[];
-};
-
-type SavedLoopRecord = {
-  id: string;
-  name: string;
-  graph: LoopGraph;
-  selectedFamilyIndex: number;
-  selectedChordIndex: number;
-  chordFanVisible: boolean;
-  sceneZoom: number;
-  scenePan: { x: number; y: number };
-  nodeOffsets: Record<number, { x: number; y: number }>;
-  settings: {
-    centralTone: string;
-    bpm: number;
-    timeSignature: TimeSignatureOption;
-    beatsPerChord: number;
-    swing: number;
-    humanizeAmount: number;
-    accentStrength: number;
-    layerWidth: number;
-    waveform: WaveformOption;
-    effects: EffectOption;
-    bassPreset: BassPresetOption;
-    bassEnabled?: boolean;
-    metronomeEnabled?: boolean;
-    metronomeBeat?: MetronomeBeatOption;
-    metronomeSound?: MetronomeSoundOption;
-    midiEnabled: boolean;
-    midiPortId: string;
-    midiChannel: number;
-    progressionMidiChannel?: number;
-    drumsMidiChannel?: number;
-    bassMidiChannel?: number;
-    debugFooterEnabled: boolean;
-  };
-  updatedAt: string;
-};
-
-type AppState = {
-  catalog: ChordCatalog;
-  selectedFamilyIndex: number;
-  selectedChordIndex: number;
-  chordFanVisible: boolean;
-  showSelectedRomanNumeral: boolean;
-  expandedNodeId: number | null;
-  graphFullView: boolean;
-  nodeTimingModalNodeId: number | null;
-  graph: LoopGraph;
-  settings: AppSettings;
-  savedLoops: SavedLoopRecord[];
-  savedLoopDraft: string;
-  savedLoopSelectedId: string | null;
-  savedLoopsPage: number;
-  debugInput: string;
-  debugLogs: string[];
-  status: string;
-  chordPickerMode: "change" | "add-layer";
-};
-
-type WaveformOption = "sine" | "square" | "sawtooth" | "triangle";
-
-type TimeSignatureOption = "4/4" | "3/4" | "6/8";
-
-type EffectOption = "none" | "delay" | "chorus";
-
-type BassPresetOption = "off" | "root" | "root-octave" | "root-fifth" | "oom-pah" | "stride";
-
-type MetronomeBeatOption = "quarter" | "eighth";
-
-type MetronomeSoundOption = "click" | "backbeat" | "four-on-floor" | "half-time" | "funk" | "latin";
-
-type MidiPortOption = {
-  id: string;
-  name: string;
-};
-
-type AppSettings = {
-  showPanel: boolean;
-  showPerformPanel: boolean;
-  showSavedLoopsPanel: boolean;
-  showNodeTimingPanel: boolean;
-  debugFooterEnabled: boolean;
-  debugFooterCollapsed: boolean;
-  alwaysPlayChords: boolean;
-  centralTone: string;
-  bpm: number;
-  timeSignature: TimeSignatureOption;
-  beatsPerChord: number;
-  swing: number;
-  humanizeAmount: number;
-  accentStrength: number;
-  layerWidth: number;
-  waveform: WaveformOption;
-  effects: EffectOption;
-  bassPreset: BassPresetOption;
-  bassEnabled: boolean;
-  metronomeEnabled: boolean;
-  metronomeBeat: MetronomeBeatOption;
-  metronomeSound: MetronomeSoundOption;
-  midiEnabled: boolean;
-  midiPortId: string;
-  midiChannel: number;
-  progressionMidiChannel: number;
-  drumsMidiChannel: number;
-  bassMidiChannel: number;
-  midiPorts: MidiPortOption[];
-};
 
 type EnvelopeParams = {
   attackSec: number;
   decaySec: number;
   sustainLevel: number;
   releaseSec: number;
-};
-
-type StageLayout = {
-  width: number;
-  height: number;
-  centerX: number;
-  centerY: number;
-  chordInner: number;
-  chordOuter: number;
-  majorInner: number;
-  majorOuter: number;
-  centerRadius: number;
-  familyInner: number;
-  familyOuter: number;
-  addX: number;
-  addY: number;
-  removeX: number;
-  removeY: number;
-  actionRadius: number;
 };
 
 type HitZone =
@@ -224,51 +35,17 @@ type HitZone =
   | { kind: "remove"; nodeId: number; cx: number; cy: number; radius: number }
   | { kind: "center"; cx: number; cy: number; radius: number };
 
-type Segment = {
-  start: number;
-  end: number;
-  inner: number;
-  outer: number;
-};
-
-type SceneGeometry = {
-  chordSegments: Segment[];
-  familySegments: Segment[];
-  familyIndices: number[];
-  selectedFamilySegmentIndex: number;
-  majorBand: Segment;
-};
-
 const STORAGE_KEY = "sonic-saucepan-session-graph-v1";
 const SETTINGS_STORAGE_KEY = "sonic-saucepan-settings-v1";
 const INTERACTION_STORAGE_KEY = "sonic-saucepan-interaction-v1";
 const SAVED_LOOPS_STORAGE_KEY = "sonic-saucepan-saved-loops-v1";
 const SAVED_LOOPS_PAGE_SIZE = 8;
 const MAX_SEGMENTS = 16;
-const CATALOG_TEMPLATE = catalogJson as ChordCatalog;
-const CENTRAL_TONES = [
-  "A",
-  "A#",
-  "Bb",
-  "B",
-  "B#",
-  "Cb",
-  "C",
-  "C#",
-  "Db",
-  "D",
-  "D#",
-  "Eb",
-  "E",
-  "E#",
-  "Fb",
-  "F",
-  "F#",
-  "Gb",
-  "G",
-  "G#",
-  "Ab",
-] as const;
+const CHORD_STYLES: ChordStyle[] = [
+  { id: "original", name: "Original", description: "The original mix of chord groups.", families: catalogJson.families },
+  ...catalogJson.styles,
+];
+const CATALOG_TEMPLATE = catalogForStyles(CHORD_STYLES);
 const WAVEFORMS: WaveformOption[] = ["sine", "triangle", "sawtooth", "square"];
 const TIME_SIGNATURES: TimeSignatureOption[] = ["4/4", "3/4", "6/8"];
 const EFFECT_OPTIONS: EffectOption[] = ["none", "delay", "chorus"];
@@ -325,29 +102,35 @@ const GRAPH_NODE_TYPE_REGISTRY: Record<GraphNodeType, GraphNodeTypeConfig> = {
   },
 };
 
-type MidiOutputLike = {
-  id: string;
-  name?: string | null;
-  send: (data: number[]) => void;
-};
-
-type MidiAccessLike = {
-  outputs?: {
-    get?: (id: string) => MidiOutputLike | undefined;
-    forEach?: (callback: (value: MidiOutputLike) => void) => void;
-    values?: () => IterableIterator<MidiOutputLike>;
-  };
-  onstatechange: ((event: unknown) => void) | null;
-};
-
 type MidiRequestOptions = {
   sysex?: boolean;
 };
 
 type MidiBackend = "web" | "native";
 
-const WEB_MIDI_UNAVAILABLE_STATUS = "MIDI is unavailable or permission was denied. Check your browser's MIDI support and permissions.";
-const NATIVE_MIDI_UNAVAILABLE_STATUS = "Native Android MIDI unavailable on this device.";
+const WEB_MIDI_UNAVAILABLE_STATUS = "Web MIDI unavailable. Use HTTPS or localhost in a MIDI-capable browser, allow MIDI in site permissions, then reconnect. Local audio remains available.";
+const NATIVE_MIDI_UNAVAILABLE_STATUS = "Native Android MIDI unavailable. Use a device with Android MIDI support, connect a USB MIDI instrument, then reconnect. Local audio remains available.";
+const platformStatuses = { audio: "", midi: "", lifecycle: "" };
+
+function reportPlatformStatus(kind: keyof typeof platformStatuses, message: string): void {
+  platformStatuses[kind] = message;
+  store.setState({ status: message || store.getState().status });
+  updatePlatformStatus();
+}
+
+function updatePlatformStatus(): void {
+  const element = root.querySelector<HTMLElement>("[data-platform-status]");
+  if (element) {
+    element.textContent = Object.values(platformStatuses).filter(Boolean).join(" ");
+    element.hidden = !element.textContent;
+  }
+}
+
+function reportAudioError(error: unknown): void {
+  stopPerformLoop();
+  const detail = error instanceof Error ? error.message : String(error);
+  reportPlatformStatus("audio", `Audio unavailable: ${detail}. Return to the app, check device volume and output, then tap Play to retry.`);
+}
 
 function getAppRoot(): HTMLElement {
   const element = document.getElementById("app");
@@ -414,36 +197,6 @@ function wrapIndex(index: number, length: number): number {
   return mod < 0 ? mod + length : mod;
 }
 
-function createInitialGraph(initialChord: string): LoopGraph {
-  return {
-    headId: 0,
-    headIds: [0],
-    selectedNodeId: 0,
-    nextNodeId: 1,
-    nodes: {
-      0: {
-        id: 0,
-        type: "chord-selection",
-        chordName: initialChord,
-        beatsPerChordOverride: null,
-        muted: false,
-        waveformOverride: null,
-        effectsOverride: null,
-        bassPresetOverride: null,
-        customChordEnabled: false,
-        customChordInputKind: "tones",
-        customChordRawInput: "",
-        customChordTransposeWithCentralTone: false,
-        nextId: 0,
-      },
-    },
-  };
-}
-
-function createEmptyGraph(nextNodeId = 0): LoopGraph {
-  return { headId: -1, headIds: [], selectedNodeId: -1, nextNodeId, nodes: {} };
-}
-
 function graphNodeTypeConfig(type: GraphNodeType): GraphNodeTypeConfig {
   return GRAPH_NODE_TYPE_REGISTRY[type];
 }
@@ -452,387 +205,8 @@ function selectedGraphNode(state: AppState): GraphNode | null {
   return state.graph.nodes[state.graph.selectedNodeId] ?? null;
 }
 
-function graphHeadIds(graph: LoopGraph): number[] {
-  const heads: number[] = [];
-  const seen = new Set<number>();
-  const pushHead = (value: unknown): void => {
-    const id = Number(value);
-    if (!Number.isFinite(id) || seen.has(id) || !graph.nodes[id]) {
-      return;
-    }
-    seen.add(id);
-    heads.push(id);
-  };
-
-  if (Array.isArray(graph.headIds)) {
-    graph.headIds.forEach((id) => pushHead(id));
-  }
-  pushHead(graph.headId);
-
-  if (heads.length === 0) {
-    const fallback = Object.keys(graph.nodes)
-      .map((value) => Number(value))
-      .find((id) => Number.isFinite(id) && !!graph.nodes[id]);
-    if (fallback !== undefined) {
-      heads.push(fallback);
-    }
-  }
-
-  return heads;
-}
-
-function normalizeGraphHeads(graph: LoopGraph): LoopGraph {
-  const heads = graphHeadIds(graph);
-  return {
-    ...graph,
-    headId: heads[0] ?? graph.headId,
-    headIds: heads,
-  };
-}
-
-function collectReachableNodeIds(graph: LoopGraph, startId: number, maxSteps = 2048): Set<number> {
-  const reachable = new Set<number>();
-  let cursor = startId;
-  for (let step = 0; step < maxSteps; step += 1) {
-    const node = graph.nodes[cursor];
-    if (!node || reachable.has(node.id)) {
-      break;
-    }
-    reachable.add(node.id);
-    cursor = node.nextId;
-  }
-  return reachable;
-}
-
-function setNodeAsGraphHead(graph: LoopGraph, nodeId: number): LoopGraph {
-  if (!graph.nodes[nodeId]) {
-    return graph;
-  }
-
-  const currentHeads = graphHeadIds(graph);
-  const nextHeads: number[] = [];
-  let replaced = false;
-
-  currentHeads.forEach((headId) => {
-    const reachable = collectReachableNodeIds(graph, headId);
-    if (reachable.has(nodeId)) {
-      if (!replaced) {
-        nextHeads.push(nodeId);
-        replaced = true;
-      }
-      return;
-    }
-    nextHeads.push(headId);
-  });
-
-  if (!replaced) {
-    nextHeads.push(nodeId);
-  }
-
-  const normalizedHeads = Array.from(new Set(nextHeads)).filter((id) => !!graph.nodes[id]);
-  const fallbackHead = normalizedHeads[0] ?? nodeId;
-
-  return normalizeGraphHeads({
-    ...graph,
-    headId: fallbackHead,
-    headIds: normalizedHeads.length > 0 ? normalizedHeads : [fallbackHead],
-  });
-}
-
-function sanitizeLoopGraph(graph: Partial<LoopGraph> | null | undefined): LoopGraph | null {
-  if (!graph || !graph.nodes || typeof graph.nodes !== "object") {
-    return null;
-  }
-
-  const normalizedNodes: Record<number, GraphNode> = {};
-  let maxNodeId = -1;
-
-  for (const [nodeIdText, rawNode] of Object.entries(graph.nodes)) {
-    const nodeId = Number(nodeIdText);
-    if (!Number.isFinite(nodeId)) {
-      continue;
-    }
-
-    const sourceNode = rawNode as Partial<GraphNode> | undefined;
-    const nextId = Number(sourceNode?.nextId);
-    normalizedNodes[nodeId] = {
-      id: nodeId,
-      type: sourceNode?.type === "chord-selection" ? "chord-selection" : "chord-selection",
-      chordName:
-        typeof sourceNode?.chordName === "string" && sourceNode.chordName.trim().length > 0
-          ? sourceNode.chordName
-          : "Cmaj7add9",
-      beatsPerChordOverride: sourceNode?.beatsPerChordOverride ?? null,
-      muted: sourceNode?.muted === true,
-      waveformOverride: sourceNode?.waveformOverride ?? null,
-      effectsOverride: sourceNode?.effectsOverride ?? null,
-      bassPresetOverride: sourceNode?.bassPresetOverride ?? null,
-      customChordEnabled: sourceNode?.customChordEnabled === true,
-      customChordInputKind: sourceNode?.customChordInputKind === "midi" ? "midi" : "tones",
-      customChordRawInput: typeof sourceNode?.customChordRawInput === "string" ? sourceNode.customChordRawInput : "",
-      customChordTransposeWithCentralTone: sourceNode?.customChordTransposeWithCentralTone === true,
-      nextId: Number.isFinite(nextId) ? nextId : nodeId,
-    };
-    maxNodeId = Math.max(maxNodeId, nodeId);
-  }
-
-  const nodeIds = Object.keys(normalizedNodes).map((value) => Number(value)).filter((value) => Number.isFinite(value));
-  if (nodeIds.length === 0) {
-    if (Object.keys(graph.nodes).length !== 0) return null;
-    const nextNodeId = Number(graph.nextNodeId);
-    return createEmptyGraph(Number.isInteger(nextNodeId) && nextNodeId >= 0 ? nextNodeId : 0);
-  }
-
-  nodeIds.forEach((nodeId) => {
-    const node = normalizedNodes[nodeId];
-    if (!node) {
-      return;
-    }
-    if (!normalizedNodes[node.nextId]) {
-      node.nextId = node.id;
-    }
-  });
-
-  const fallbackHead = nodeIds[0];
-  const candidateHeadValues = Array.isArray(graph.headIds)
-    ? [...graph.headIds, graph.headId]
-    : [graph.headId];
-  const headIds: number[] = [];
-  const seenHeads = new Set<number>();
-  candidateHeadValues.forEach((value) => {
-    const headId = Number(value);
-    if (!Number.isFinite(headId) || seenHeads.has(headId) || !normalizedNodes[headId]) {
-      return;
-    }
-    seenHeads.add(headId);
-    headIds.push(headId);
-  });
-  if (headIds.length === 0) {
-    headIds.push(fallbackHead);
-  }
-
-  const selectedCandidate = Number(graph.selectedNodeId);
-  const selectedNodeId = Number.isFinite(selectedCandidate) && normalizedNodes[selectedCandidate]
-    ? selectedCandidate
-    : headIds[0];
-  const nextNodeCandidate = Number(graph.nextNodeId);
-  const nextNodeId = Number.isFinite(nextNodeCandidate)
-    ? Math.max(nextNodeCandidate, maxNodeId + 1)
-    : maxNodeId + 1;
-
-  return normalizeGraphHeads({
-    headId: headIds[0],
-    headIds,
-    selectedNodeId,
-    nextNodeId,
-    nodes: normalizedNodes,
-  });
-}
-
-function graphSequence(graph: LoopGraph, maxSteps = 512): GraphNode[] {
-  const output: GraphNode[] = [];
-  const visited = new Set<number>();
-  let safetySteps = 0;
-
-  const walkFrom = (startId: number): void => {
-    let cursor = startId;
-    for (let step = 0; step < maxSteps; step += 1) {
-      if (safetySteps >= maxSteps * 4) {
-        return;
-      }
-      safetySteps += 1;
-      const node = graph.nodes[cursor];
-      if (!node || visited.has(node.id)) {
-        return;
-      }
-      output.push(node);
-      visited.add(node.id);
-      cursor = node.nextId;
-    }
-  };
-
-  graphHeadIds(graph).forEach((headId) => walkFrom(headId));
-  Object.keys(graph.nodes).forEach((key) => {
-    const nodeId = Number(key);
-    if (!Number.isFinite(nodeId) || visited.has(nodeId)) {
-      return;
-    }
-    walkFrom(nodeId);
-  });
-
-  return output;
-}
-
-function progressionGroups(graph: LoopGraph): GraphNode[][] {
-  const visited = new Set<number>();
-  const groups: GraphNode[][] = [];
-  for (const startId of [...graphHeadIds(graph), ...Object.keys(graph.nodes).map(Number)]) {
-    const group: GraphNode[] = [];
-    let node = graph.nodes[startId];
-    while (node && !visited.has(node.id)) {
-      visited.add(node.id);
-      group.push(node);
-      node = graph.nodes[node.nextId];
-    }
-    if (group.length) groups.push(group);
-  }
-  return groups;
-}
-
-function findPredecessor(graph: LoopGraph, nodeId: number): GraphNode | null {
-  for (const node of Object.values(graph.nodes)) {
-    if (node.nextId === nodeId) {
-      return node;
-    }
-  }
-  return null;
-}
-
-function addAfterSelected(graph: LoopGraph, chordName: string): LoopGraph {
-  const selected = graph.nodes[graph.selectedNodeId];
-  if (!selected) {
-    return graph;
-  }
-
-  const newId = graph.nextNodeId;
-  const nextGraph: LoopGraph = {
-    ...graph,
-    selectedNodeId: newId,
-    nextNodeId: newId + 1,
-    nodes: {
-      ...graph.nodes,
-      [selected.id]: { ...selected, nextId: newId },
-      [newId]: {
-        id: newId,
-        type: selected.type,
-        chordName,
-        beatsPerChordOverride: selected.beatsPerChordOverride ?? null,
-        muted: selected.muted === true,
-        waveformOverride: selected.waveformOverride ?? null,
-        effectsOverride: selected.effectsOverride ?? null,
-        bassPresetOverride: selected.bassPresetOverride ?? null,
-        customChordEnabled: selected.customChordEnabled === true,
-        customChordInputKind: selected.customChordInputKind === "midi" ? "midi" : "tones",
-        customChordRawInput: selected.customChordRawInput ?? "",
-        customChordTransposeWithCentralTone: selected.customChordTransposeWithCentralTone === true,
-        nextId: selected.nextId,
-      },
-    },
-  };
-  return normalizeGraphHeads(nextGraph);
-}
-
-function removeSelected(graph: LoopGraph): LoopGraph {
-  const target = graph.nodes[graph.selectedNodeId];
-  if (!target) {
-    return graph;
-  }
-
-  if (target.nextId === target.id) {
-    const nodes = { ...graph.nodes };
-    delete nodes[target.id];
-    if (Object.keys(nodes).length === 0) return createEmptyGraph(graph.nextNodeId);
-    const headIds = graphHeadIds(graph).filter((id) => id !== target.id && nodes[id]);
-    const selectedNodeId = headIds[0] ?? Number(Object.keys(nodes)[0]);
-    return normalizeGraphHeads({
-      ...graph,
-      nodes,
-      headId: selectedNodeId,
-      headIds: headIds.length ? headIds : [selectedNodeId],
-      selectedNodeId,
-    });
-  }
-
-  const predecessor = findPredecessor(graph, target.id);
-  if (!predecessor) {
-    return graph;
-  }
-
-  const updatedNodes = { ...graph.nodes };
-  delete updatedNodes[target.id];
-  updatedNodes[predecessor.id] = {
-    ...predecessor,
-    nextId: target.nextId,
-  };
-
-  const currentHeads = graphHeadIds(graph);
-  const nextHeads = currentHeads.filter((id) => id !== target.id);
-  if (currentHeads.includes(target.id)) {
-    const replacementHead = target.nextId;
-    if (updatedNodes[replacementHead] && !nextHeads.includes(replacementHead)) {
-      nextHeads.push(replacementHead);
-    }
-  }
-  const compactHeads = nextHeads.filter((id) => !!updatedNodes[id]);
-  const fallbackHead = compactHeads[0] ?? Number(Object.keys(updatedNodes)[0] ?? 0);
-
-  const nextGraph: LoopGraph = {
-    ...graph,
-    headId: fallbackHead,
-    headIds: compactHeads.length > 0 ? compactHeads : [fallbackHead],
-    selectedNodeId: predecessor.id,
-    nodes: updatedNodes,
-  };
-  return normalizeGraphHeads(nextGraph);
-}
-
-function nextSelected(graph: LoopGraph): LoopGraph {
-  const selected = graph.nodes[graph.selectedNodeId];
-  if (!selected) {
-    return graph;
-  }
-
-  return {
-    ...graph,
-    selectedNodeId: selected.nextId,
-  };
-}
-
-function normalizeAngle(angle: number): number {
-  const twoPi = Math.PI * 2;
-  let current = angle % twoPi;
-  if (current < 0) {
-    current += twoPi;
-  }
-  return current;
-}
-
-function angleInRange(angle: number, start: number, end: number): boolean {
-  const a = normalizeAngle(angle);
-  const s = normalizeAngle(start);
-  const e = normalizeAngle(end);
-  if (s <= e) {
-    return a >= s && a <= e;
-  }
-  return a >= s || a <= e;
-}
-
-function pointInRingSegment(point: { x: number; y: number }, zone: { cx: number; cy: number; segment: Segment }): boolean {
-  const dx = point.x - zone.cx;
-  const dy = point.y - zone.cy;
-  const radius = Math.hypot(dx, dy);
-  if (radius < zone.segment.inner || radius > zone.segment.outer) {
-    return false;
-  }
-  const angle = Math.atan2(dy, dx);
-  return angleInRange(angle, zone.segment.start, zone.segment.end);
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => {
-    switch (character) {
-      case "&":
-        return "&amp;";
-      case "<":
-        return "&lt;";
-      case ">":
-        return "&gt;";
-      case '"':
-        return "&quot;";
-      default:
-        return "&#39;";
-    }
-  });
+function sanitizeLoopGraph(graph: unknown): LoopGraph | null {
+  return sanitizeGraph(graph, CATALOG_TEMPLATE, storageReporter(STORAGE_KEY, "recovery"));
 }
 
 function chordLabel(value: string): string {
@@ -840,151 +214,93 @@ function chordLabel(value: string): string {
   return trimmed.length > 0 ? trimmed : "I";
 }
 
-function escapeAttr(value: string): string {
-  return escapeHtml(value).replace(/`/g, "&#96;");
-}
-
 function initialChordName(catalog: ChordCatalog): string {
   return catalog.families[0]?.chords[0]?.full_name ?? "Cmaj7add9";
 }
 
-function findChordInCatalog(
-  catalog: ChordCatalog,
-  chordName: string,
-): { familyIndex: number; chordIndex: number } | null {
-  const target = chordName.trim().toLowerCase();
-  if (!target) {
-    return null;
-  }
+const storageNotices = new Map<string, string>();
 
-  for (let familyIndex = 0; familyIndex < catalog.families.length; familyIndex += 1) {
-    const family = catalog.families[familyIndex];
-    for (let chordIndex = 0; chordIndex < family.chords.length; chordIndex += 1) {
-      const chord = family.chords[chordIndex];
-      if (chord.full_name.trim().toLowerCase() === target) {
-        return { familyIndex, chordIndex };
-      }
-    }
-  }
+function storageNoticeText(): string {
+  return [...storageNotices.values()].join(" ");
+}
 
-  return null;
+function storageStatusMarkup(): string {
+  return `<p class="storage-status" data-storage-status role="status" ${storageNotices.size ? "" : "hidden"}>${escapeHtml(storageNoticeText())}</p>`;
+}
+
+function refreshStorageNotice(): void {
+  document.querySelectorAll<HTMLElement>("[data-storage-status]").forEach((notice) => {
+    notice.textContent = storageNoticeText();
+    notice.hidden = storageNotices.size === 0;
+  });
+}
+
+function storageReporter(key: string, operation: "read" | "write" | "recovery"): (message: string) => void {
+  return (message) => {
+    const label = key === `${STORAGE_KEY}:session` ? "Workspace (tab backup)"
+      : key === STORAGE_KEY ? "Workspace"
+      : key === SETTINGS_STORAGE_KEY ? "Settings"
+      : key === INTERACTION_STORAGE_KEY ? "View"
+      : key === SAVED_LOOPS_STORAGE_KEY ? "Saved loops" : "Panels";
+    storageNotices.set(`${key}:${operation}`, `${label}: ${message}`);
+    console.warn(`[storage] ${label}: ${message}`);
+    refreshStorageNotice();
+  };
+}
+
+function readLocal(key: string): unknown {
+  return readStored(() => localStorage, key, storageReporter(key, "read"));
+}
+
+function writeLocal(key: string, value: unknown): boolean {
+  const saved = writeStored(() => localStorage, key, value, storageReporter(key, "write"));
+  if (saved) {
+    storageNotices.delete(`${key}:write`);
+    refreshStorageNotice();
+  }
+  return saved;
 }
 
 function loadSavedGraph(): LoopGraph | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as Partial<LoopGraph>;
-    const sanitizedGraph = sanitizeLoopGraph(parsed);
-    if (!sanitizedGraph) {
-      return null;
-    }
-    const normalizedNodes: Record<number, GraphNode> = {};
-    for (const [nodeIdText, node] of Object.entries(sanitizedGraph.nodes)) {
-      const nodeId = Number(nodeIdText);
-      if (!Number.isFinite(nodeId)) {
-        continue;
-      }
-      normalizedNodes[nodeId] = {
-        ...node,
-        beatsPerChordOverride: normalizeNodeBeatsOverride(node.beatsPerChordOverride),
-        muted: node.muted === true,
-        waveformOverride: node.waveformOverride == null ? null : normalizeWaveform(node.waveformOverride),
-        effectsOverride: node.effectsOverride == null ? null : normalizeEffects(node.effectsOverride),
-        bassPresetOverride: node.bassPresetOverride == null ? null : normalizeBassPreset(node.bassPresetOverride),
-        customChordEnabled: node.customChordEnabled === true,
-        customChordInputKind: node.customChordInputKind === "midi" ? "midi" : "tones",
-        customChordRawInput: typeof node.customChordRawInput === "string" ? node.customChordRawInput : "",
-        customChordTransposeWithCentralTone: node.customChordTransposeWithCentralTone === true,
-      };
-    }
-    const nextNodeId = Math.max(
-      sanitizedGraph.nextNodeId,
-      Math.max(...Object.keys(normalizedNodes).map((value) => Number(value))) + 1,
-    );
-    const normalizedGraph: LoopGraph = {
-      ...sanitizedGraph,
-      nextNodeId,
-      nodes: normalizedNodes,
-    };
-    return normalizeGraphHeads(normalizedGraph);
-  } catch {
-    return null;
+  const local = readLocal(STORAGE_KEY);
+  const graph = local === undefined ? null : sanitizeLoopGraph(local);
+  if (graph) return graph;
+  const session = readStored(() => sessionStorage, STORAGE_KEY, storageReporter(`${STORAGE_KEY}:session`, "read"));
+  const fallback = session === undefined ? null : sanitizeLoopGraph(session);
+  if (fallback) {
+    storageReporter(STORAGE_KEY, "recovery")("Restored workspace from session storage; it may not survive closing this tab.");
   }
+  return fallback;
 }
 
 function saveGraph(graph: LoopGraph): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(graph));
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(graph));
-  } catch {
-    // ignore storage errors
+  const saved = writeLocal(STORAGE_KEY, graph);
+  const sessionKey = `${STORAGE_KEY}:session`;
+  const sessionSaved = writeStored(() => sessionStorage, STORAGE_KEY, graph, storageReporter(sessionKey, "write"));
+  if (sessionSaved) {
+    storageNotices.delete(`${sessionKey}:write`);
+    if (!saved) storageReporter(STORAGE_KEY, "write")("Could not save workspace locally. Kept it in this tab only; closing the tab may lose changes. Check storage permissions or free space, then make an edit to retry.");
+    refreshStorageNotice();
   }
 }
 
-type PersistedInteractionState = {
-  selectedFamilyIndex?: number;
-  selectedChordIndex?: number;
-  chordFanVisible?: boolean;
-  sceneZoom?: number;
-  scenePan?: { x?: number; y?: number };
-  nodeOffsets?: Record<string, { x?: number; y?: number }>;
-  savedLoopSelectedId?: string | null;
-  savedLoopDraft?: string;
-  savedLoopsPage?: number;
-};
-
 function loadInteractionState(): PersistedInteractionState {
-  try {
-    const raw = localStorage.getItem(INTERACTION_STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-    const parsed = JSON.parse(raw) as PersistedInteractionState;
-    return parsed ?? {};
-  } catch {
-    return {};
-  }
+  const raw = readLocal(INTERACTION_STORAGE_KEY);
+  return raw === undefined ? {} : sanitizeInteraction(raw, startingGraph, CATALOG_TEMPLATE, CHORD_STYLES.map((style) => style.id), storageReporter(INTERACTION_STORAGE_KEY, "recovery"));
 }
 
 function loadSavedLoops(): SavedLoopRecord[] {
-  try {
-    const raw = localStorage.getItem(SAVED_LOOPS_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw) as Partial<SavedLoopRecord>[];
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    const loops: SavedLoopRecord[] = [];
-    parsed.forEach((loop) => {
-      if (!loop || typeof loop.id !== "string" || typeof loop.name !== "string") {
-        return;
-      }
-      const graph = sanitizeLoopGraph(loop.graph as Partial<LoopGraph> | undefined);
-      if (!graph) {
-        return;
-      }
-      loops.push({
-        ...(loop as SavedLoopRecord),
-        graph,
-      });
-    });
-    return loops;
-  } catch {
-    return [];
-  }
+  const raw = readLocal(SAVED_LOOPS_STORAGE_KEY);
+  if (raw === undefined) return [];
+  return sanitizeSavedLoops(raw, defaultSettings(), CATALOG_TEMPLATE, CHORD_STYLES.map((style) => style.id), storageReporter(SAVED_LOOPS_STORAGE_KEY, "recovery"))
+    .map((loop) => ({
+      ...loop,
+      graph: identifyLegacyChords(loop.graph, transposeCatalogForCentralTone(CATALOG_TEMPLATE, loop.settings.centralTone)),
+    }));
 }
 
-function saveSavedLoops(loops: SavedLoopRecord[]): void {
-  try {
-    localStorage.setItem(SAVED_LOOPS_STORAGE_KEY, JSON.stringify(loops));
-  } catch {
-    // ignore storage errors
-  }
+function saveSavedLoops(loops: SavedLoopRecord[]): boolean {
+  return writeLocal(SAVED_LOOPS_STORAGE_KEY, loops);
 }
 
 function randomLoopName(): string {
@@ -1071,6 +387,7 @@ function cloneGraph(graph: LoopGraph): LoopGraph {
 
 function currentLoopStateSignature(state: AppState): string {
   return JSON.stringify({
+    activeStyleId: state.activeStyleId,
     graph: state.graph,
     selectedFamilyIndex: state.selectedFamilyIndex,
     selectedChordIndex: state.selectedChordIndex,
@@ -1111,7 +428,7 @@ let restoreSavedLoopNameFocus = false;
 let savedLoopNameCursor = 0;
 
 function shouldPromptToSaveCurrent(state: AppState): boolean {
-  if (graphSequence(state.graph).length <= 1) {
+  if (graphSequence(state.graph).length === 0) {
     return false;
   }
   const signature = currentLoopStateSignature(state);
@@ -1121,6 +438,7 @@ function shouldPromptToSaveCurrent(state: AppState): boolean {
 function defaultSettings(): AppSettings {
   return {
     showPanel: false,
+    showAppMenuPanel: false,
     showPerformPanel: false,
     showSavedLoopsPanel: false,
     showNodeTimingPanel: false,
@@ -1314,7 +632,7 @@ function parseNodeCustomChord(node: GraphNode, centralTone: string): ParsedNodeC
 }
 
 function defaultCustomChordInputFromNode(state: AppState, node: GraphNode): string {
-  const match = findChordInCatalog(state.catalog, node.chordName);
+  const match = findChordInCatalog(state.catalog, node.chordName, node.chordId);
   if (!match) {
     return node.chordName;
   }
@@ -1364,139 +682,11 @@ function effectiveBassPresetForNode(state: AppState, node: GraphNode): BassPrese
   return state.settings.bassEnabled ? (node.bassPresetOverride ?? state.settings.bassPreset) : "off";
 }
 
-function normalizeCentralTone(value: unknown): string {
-  const tone = `${value ?? ""}`.trim();
-  return CENTRAL_TONES.includes(tone as (typeof CENTRAL_TONES)[number]) ? tone : "C";
-}
-
-function noteToSemitone(note: string): number | null {
-  const normalized = note.trim();
-  const semitones: Record<string, number> = {
-    C: 0,
-    "B#": 0,
-    "C#": 1,
-    Db: 1,
-    D: 2,
-    "D#": 3,
-    Eb: 3,
-    E: 4,
-    Fb: 4,
-    F: 5,
-    "E#": 5,
-    "F#": 6,
-    Gb: 6,
-    G: 7,
-    "G#": 8,
-    Ab: 8,
-    A: 9,
-    "A#": 10,
-    Bb: 10,
-    B: 11,
-    Cb: 11,
-  };
-  return semitones[normalized] ?? null;
-}
-
-function semitoneToNote(semitone: number, preferFlats: boolean): string {
-  const sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-  const flatNames = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
-  const index = ((semitone % 12) + 12) % 12;
-  return preferFlats ? flatNames[index] : sharpNames[index];
-}
-
-function transposeNoteName(note: string, deltaSemitones: number, preferFlats: boolean): string {
-  const source = noteToSemitone(note);
-  if (source === null) {
-    return note;
-  }
-  return semitoneToNote(source + deltaSemitones, preferFlats);
-}
-
-function transposeChordName(fullName: string, deltaSemitones: number, preferFlats: boolean): string {
-  const match = fullName.match(/^([A-G](?:#|b)?)(.*)$/);
-  if (!match) {
-    return fullName;
-  }
-  const [, rootToken, suffix] = match;
-  const nextRoot = transposeNoteName(rootToken, deltaSemitones, preferFlats);
-  return `${nextRoot}${suffix}`;
-}
-
-function transposeCatalogForCentralTone(catalog: ChordCatalog, centralTone: string): ChordCatalog {
-  const tone = normalizeCentralTone(centralTone);
-  const targetSemitone = noteToSemitone(tone);
-  if (targetSemitone === null) {
-    return catalog;
-  }
-
-  const deltaSemitones = ((targetSemitone - noteToSemitone("C")!) % 12 + 12) % 12;
-  const preferFlats = tone.includes("b");
-
-  return {
-    families: catalog.families.map((family) => ({
-      ...family,
-      chords: family.chords.map((chord) => {
-        if (!chord.numeral) {
-          return { ...chord };
-        }
-
-        const nextChord: ChordEntry = {
-          ...chord,
-          full_name: transposeChordName(chord.full_name, deltaSemitones, preferFlats),
-        };
-
-        if (typeof chord.root === "string") {
-          nextChord.root = transposeNoteName(chord.root, deltaSemitones, preferFlats);
-        } else if (chord.root === null) {
-          nextChord.root = null;
-        }
-
-        return nextChord;
-      }),
-    })),
-  };
-}
-
-function buildChordRenameMap(fromCatalog: ChordCatalog, toCatalog: ChordCatalog): Record<string, string> {
-  const renameMap: Record<string, string> = {};
-  const familyCount = Math.min(fromCatalog.families.length, toCatalog.families.length);
-
-  for (let familyIndex = 0; familyIndex < familyCount; familyIndex += 1) {
-    const sourceFamily = fromCatalog.families[familyIndex];
-    const targetFamily = toCatalog.families[familyIndex];
-    const chordCount = Math.min(sourceFamily.chords.length, targetFamily.chords.length);
-    for (let chordIndex = 0; chordIndex < chordCount; chordIndex += 1) {
-      const sourceChord = sourceFamily.chords[chordIndex];
-      const targetChord = targetFamily.chords[chordIndex];
-      if (!sourceChord.numeral) {
-        continue;
-      }
-
-      const sourceName = sourceChord.full_name.trim();
-      const targetName = targetChord.full_name.trim();
-      if (!sourceName || !targetName || sourceName === targetName) {
-        continue;
-      }
-
-      if (!renameMap[sourceName] || renameMap[sourceName] === targetName) {
-        renameMap[sourceName] = targetName;
-      }
-    }
-  }
-
-  return renameMap;
-}
-
-function applyChordRenameMapToGraph(graph: LoopGraph, renameMap: Record<string, string>): LoopGraph {
-  const keys = Object.keys(renameMap);
-  if (keys.length === 0) {
-    return graph;
-  }
-
+function transposeGraphChords(graph: LoopGraph, catalog: ChordCatalog): LoopGraph {
   let changed = false;
   const nodes: Record<number, GraphNode> = {};
   for (const [nodeIdText, node] of Object.entries(graph.nodes)) {
-    const nextName = renameMap[node.chordName] ?? node.chordName;
+    const nextName = transposedNodeChordName(catalog, node);
     if (nextName !== node.chordName) {
       changed = true;
     }
@@ -1515,84 +705,41 @@ function applyChordRenameMapToGraph(graph: LoopGraph, renameMap: Record<string, 
 
 function loadSettings(): AppSettings {
   const defaults = defaultSettings();
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) {
-      return defaults;
-    }
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
-      ...defaults,
-      debugFooterEnabled: parsed.debugFooterEnabled === true,
-      debugFooterCollapsed: parsed.debugFooterCollapsed === true,
-      alwaysPlayChords: parsed.alwaysPlayChords !== false,
-      centralTone: normalizeCentralTone(parsed.centralTone),
-      bpm: normalizeBpm(parsed.bpm),
-      timeSignature: normalizeTimeSignature(parsed.timeSignature),
-      beatsPerChord: normalizeBeatsPerChord(parsed.beatsPerChord),
-      swing: normalizeSwing(parsed.swing),
-      humanizeAmount: normalizeHumanizeAmount(parsed.humanizeAmount),
-      accentStrength: normalizeAccentStrength(parsed.accentStrength),
-      layerWidth: normalizeLayerWidth(parsed.layerWidth),
-      waveform: normalizeWaveform(parsed.waveform),
-      effects: normalizeEffects(parsed.effects),
-      bassPreset: normalizeBassPreset(parsed.bassPreset),
-      bassEnabled: parsed.bassEnabled !== false,
-      metronomeEnabled: parsed.metronomeEnabled === true,
-      metronomeBeat: parsed.metronomeBeat === "eighth" ? "eighth" : "quarter",
-      metronomeSound: normalizeMetronomeSound(parsed.metronomeSound),
-      midiEnabled: Boolean(parsed.midiEnabled),
-      midiPortId: typeof parsed.midiPortId === "string" ? parsed.midiPortId : "",
-      midiChannel: clamp(Number(parsed.midiChannel) || 1, 1, 16),
-      progressionMidiChannel: clamp(Number(parsed.progressionMidiChannel) || Number(parsed.midiChannel) || 1, 1, 16),
-      drumsMidiChannel: clamp(Number(parsed.drumsMidiChannel) || 10, 1, 16),
-      bassMidiChannel: clamp(Number(parsed.bassMidiChannel) || 2, 1, 16),
-      midiPorts: [],
-      showPanel: false,
-      showPerformPanel: false,
-      showSavedLoopsPanel: false,
-      showNodeTimingPanel: false,
-    };
-  } catch {
-    return defaults;
-  }
+  const raw = readLocal(SETTINGS_STORAGE_KEY);
+  return raw === undefined ? defaults : sanitizeSettings(raw, defaults, storageReporter(SETTINGS_STORAGE_KEY, "recovery"));
 }
 
 function saveSettings(settings: AppSettings): void {
-  try {
-    const persisted = {
-      debugFooterEnabled: settings.debugFooterEnabled,
-      debugFooterCollapsed: settings.debugFooterCollapsed,
-      alwaysPlayChords: settings.alwaysPlayChords,
-      centralTone: settings.centralTone,
-      bpm: settings.bpm,
-      timeSignature: settings.timeSignature,
-      beatsPerChord: settings.beatsPerChord,
-      swing: settings.swing,
-      humanizeAmount: settings.humanizeAmount,
-      accentStrength: settings.accentStrength,
-      layerWidth: settings.layerWidth,
-      waveform: settings.waveform,
-      effects: settings.effects,
-      bassPreset: settings.bassPreset,
-      bassEnabled: settings.bassEnabled,
-      metronomeEnabled: settings.metronomeEnabled,
-      metronomeBeat: settings.metronomeBeat,
-      metronomeSound: settings.metronomeSound,
-      midiEnabled: settings.midiEnabled,
-      midiPortId: settings.midiPortId,
-      midiChannel: settings.midiChannel,
-      progressionMidiChannel: settings.progressionMidiChannel,
-      drumsMidiChannel: settings.drumsMidiChannel,
-      bassMidiChannel: settings.bassMidiChannel,
-    };
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
-  } catch {
-    // ignore storage errors
-  }
+  const persisted = {
+    debugFooterEnabled: settings.debugFooterEnabled,
+    debugFooterCollapsed: settings.debugFooterCollapsed,
+    alwaysPlayChords: settings.alwaysPlayChords,
+    centralTone: settings.centralTone,
+    bpm: settings.bpm,
+    timeSignature: settings.timeSignature,
+    beatsPerChord: settings.beatsPerChord,
+    swing: settings.swing,
+    humanizeAmount: settings.humanizeAmount,
+    accentStrength: settings.accentStrength,
+    layerWidth: settings.layerWidth,
+    waveform: settings.waveform,
+    effects: settings.effects,
+    bassPreset: settings.bassPreset,
+    bassEnabled: settings.bassEnabled,
+    metronomeEnabled: settings.metronomeEnabled,
+    metronomeBeat: settings.metronomeBeat,
+    metronomeSound: settings.metronomeSound,
+    midiEnabled: settings.midiEnabled,
+    midiPortId: settings.midiPortId,
+    midiChannel: settings.midiChannel,
+    progressionMidiChannel: settings.progressionMidiChannel,
+    drumsMidiChannel: settings.drumsMidiChannel,
+    bassMidiChannel: settings.bassMidiChannel,
+  };
+  writeLocal(SETTINGS_STORAGE_KEY, persisted);
 }
 
-function withSelectedNodeChord(graph: LoopGraph, chordName: string): LoopGraph {
+function withSelectedNodeChord(graph: LoopGraph, chord: ChordEntry): LoopGraph {
   const selected = graph.nodes[graph.selectedNodeId];
   if (!selected) {
     return graph;
@@ -1604,7 +751,8 @@ function withSelectedNodeChord(graph: LoopGraph, chordName: string): LoopGraph {
       ...graph.nodes,
       [selected.id]: {
         ...selected,
-        chordName,
+        chordName: chord.full_name,
+        chordId: chord.id,
         customChordEnabled: false,
       },
     },
@@ -1649,47 +797,9 @@ function chordTonesFromIntervals(chord: ChordEntry, centralTone: string): string
   return unique.map((step) => semitoneToNote(rootSemitone + step, preferFlats));
 }
 
-function tonesToMidi(tones: string[]): number[] {
-  const result: number[] = [];
-  const lastMidiPerSemitone: Record<number, number> = {};
-  let prevMidi = -1;
-  for (const tone of tones) {
-    const semitone = noteToSemitone(normalizeRootToken(tone.trim()));
-    if (semitone === null) continue;
-    let midi: number;
-    if (lastMidiPerSemitone[semitone] !== undefined) {
-      // repetition: exactly one octave above its previous occurrence
-      midi = lastMidiPerSemitone[semitone] + 12;
-    } else {
-      midi = 60 + semitone; // anchor at C4
-      if (prevMidi >= 0 && midi <= prevMidi) midi += 12;
-    }
-    lastMidiPerSemitone[semitone] = midi;
-    result.push(midi);
-    prevMidi = midi;
-  }
-  return result;
-}
-
 function chordToMidi(chord: ChordEntry): number[] {
-  if (Array.isArray(chord.tones) && chord.tones.length > 0) {
-    return tonesToMidi(chord.tones);
-  }
-
-  // When root is an explicit tone and intervals are defined, use them directly.
-  // interval 1 = root (0 semitones), interval N = N-1 semitones above root.
-  if (typeof chord.root === "string" && chord.root.trim().length > 0 && Array.isArray(chord.intervals) && chord.intervals.length > 0) {
-    const rootSemitone = noteToSemitone(normalizeRootToken(chord.root.trim()));
-    if (rootSemitone !== null) {
-      const steps = chord.intervals
-        .map((v) => Number(v))
-        .filter((v) => Number.isFinite(v) && v >= 1)
-        .map((v) => Math.floor(v) - 1);
-      const deduped = [...new Set(steps)].sort((a, b) => a - b);
-      const rootMidi = 60 + rootSemitone;
-      return deduped.map((step) => rootMidi + step);
-    }
-  }
+  const catalogMidi = frontendCatalogMidi(chord);
+  if (catalogMidi !== null) return catalogMidi;
 
   const rootToken = chord.root ?? chord.full_name;
   const rootMatch = rootToken.trim().match(/^([A-Ga-g])([#b]?)/);
@@ -1805,9 +915,8 @@ function playBassNotes(
     clamp(Math.round((options?.velocity ?? 1) * 96), 1, 127),
     "Bass",
   );
-  let context: AudioContext;
-  try { context = getAudioContext(); } catch { return; }
-  if (context.state === "suspended") void context.resume();
+  const context = prepareAudioContext();
+  if (!context) return;
 
   const now = context.currentTime;
   const sustainSec = Math.max(0.07, (beatMs * 0.78) / 1000);
@@ -1868,37 +977,35 @@ function getAudioContext(): AudioContext {
   }
 
   audioContextRef = new Ctx();
+  audioContextRef.onstatechange = () => {
+    if (performPlaying && audioContextRef?.state !== "running") {
+      reportAudioError(new Error(`Audio context ${audioContextRef?.state ?? "unavailable"}`));
+    }
+  };
   return audioContextRef;
+}
+
+function prepareAudioContext(): AudioContext | null {
+  try {
+    const context = getAudioContext();
+    if (context.state === "closed") throw new Error("Audio context closed; reload the app");
+    if (context.state !== "running") {
+      void context.resume().then(() => {
+        if (context.state !== "running") throw new Error("Audio activation was blocked");
+        reportPlatformStatus("audio", "");
+      }).catch(reportAudioError);
+    } else {
+      platformStatuses.audio = "";
+    }
+    return context;
+  } catch (error) {
+    reportAudioError(error);
+    return null;
+  }
 }
 
 function prefersNativeMidiBridge(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
-}
-
-function midiUnavailableStatusMessage(): string {
-  return prefersNativeMidiBridge() ? NATIVE_MIDI_UNAVAILABLE_STATUS : WEB_MIDI_UNAVAILABLE_STATUS;
-}
-
-function normalizeMidiPortName(name: string | null | undefined, fallbackId: string): string {
-  const trimmed = typeof name === "string" ? name.trim() : "";
-  return trimmed.length > 0 ? trimmed : `MIDI ${fallbackId}`;
-}
-
-function collectWebMidiPorts(access: MidiAccessLike): MidiPortOption[] {
-  const ports: MidiPortOption[] = [];
-  const outputs = access.outputs;
-  if (outputs?.forEach) {
-    outputs.forEach((output) => {
-      ports.push({ id: output.id, name: normalizeMidiPortName(output.name, output.id) });
-    });
-    return ports;
-  }
-  if (outputs?.values) {
-    for (const output of outputs.values()) {
-      ports.push({ id: output.id, name: normalizeMidiPortName(output.name, output.id) });
-    }
-  }
-  return ports;
 }
 
 async function collectNativeMidiPorts(): Promise<MidiPortOption[]> {
@@ -1940,39 +1047,11 @@ async function sendMidiData(portId: string, data: number[]): Promise<void> {
     return;
   }
 
-  const selectedOutput = resolveMidiOutput(portId);
+  const selectedOutput = resolveMidiOutput(midiAccessRef, portId);
   if (!selectedOutput) {
     throw new Error(`MIDI port not found: ${portId}`);
   }
   selectedOutput.send(data);
-}
-
-function resolveMidiOutput(portId: string): MidiOutputLike | null {
-  const outputs = midiAccessRef?.outputs;
-  if (!outputs) {
-    return null;
-  }
-  if (outputs.get) {
-    return outputs.get(portId) ?? null;
-  }
-  // forEach fallback for environments without .get()
-  let found: MidiOutputLike | null = null;
-  outputs.forEach?.((output) => {
-    if (output.id === portId) {
-      found = output;
-    }
-  });
-  if (found) {
-    return found;
-  }
-  if (outputs.values) {
-    for (const output of outputs.values()) {
-      if (output.id === portId) {
-        return output;
-      }
-    }
-  }
-  return null;
 }
 
 function sendMidiTimedNotes(
@@ -1989,12 +1068,12 @@ function sendMidiTimedNotes(
   }
 
   if (!midiBackendRef || (midiBackendRef === "web" && !midiAccessRef)) {
-    appendDebugLog("[midi] skipped - no MIDI access (enable MIDI in settings)");
+    reportMidiError(new Error("Connection lost"));
     return;
   }
 
-  if (midiBackendRef === "web" && !resolveMidiOutput(settings.midiPortId)) {
-    appendDebugLog(`[midi] port not found: ${settings.midiPortId}`);
+  if (midiBackendRef === "web" && !resolveMidiOutput(midiAccessRef, settings.midiPortId)) {
+    reportMidiError(new Error(`Port not found: ${settings.midiPortId}`));
     return;
   }
 
@@ -2010,16 +1089,14 @@ function sendMidiTimedNotes(
 
   midiNotes.forEach((note) => {
     void sendMidiData(settings.midiPortId, [noteOn, note, clamp(Math.round(velocity), 1, 127)]).catch((error: unknown) => {
-      const detail = error instanceof Error ? error.message : String(error);
-      appendDebugLog(`[midi] send failed: ${detail}`);
+      reportMidiError(error);
     });
   });
 
   window.setTimeout(() => {
     midiNotes.forEach((note) => {
       void sendMidiData(settings.midiPortId, [noteOff, note, 0]).catch((error: unknown) => {
-        const detail = error instanceof Error ? error.message : String(error);
-        appendDebugLog(`[midi] send failed: ${detail}`);
+        reportMidiError(error);
       });
     });
   }, Math.max(100, sustainMs - 80));
@@ -2061,7 +1138,7 @@ function playChordPreview(
   const waveform = options?.waveformOverride ?? state.settings.waveform;
   const effects = options?.effectsOverride ?? state.settings.effects;
   const chordLabel = options?.labelOverride ?? chord.full_name;
-  const match = findChordInCatalog(state.catalog, chord.full_name);
+  const match = findChordInCatalog(state.catalog, chord.full_name, chord.id);
   const familyName = options?.familyNameOverride ?? (match ? state.catalog.families[match.familyIndex]?.name ?? "Unknown family" : "Unknown family");
   const tones = chordTonesFromIntervals(chord, state.settings.centralTone);
   const tonesText = options?.tonesTextOverride ?? (tones.length > 0 ? tones.join(" ") : "n/a");
@@ -2069,16 +1146,8 @@ function playChordPreview(
 
   sendMidiPreview(chord, options?.sustainMs, options?.midiNotesOverride, chordLabel);
 
-  let context: AudioContext;
-  try {
-    context = getAudioContext();
-  } catch {
-    return;
-  }
-
-  if (context.state === "suspended") {
-    void context.resume();
-  }
+  const context = prepareAudioContext();
+  if (!context) return;
 
   const midiNotes = options?.midiNotesOverride ?? chordToMidi(chord);
   if (midiNotes.length === 0) {
@@ -2137,136 +1206,135 @@ function playChordPreview(
   });
 }
 
-async function ensureMidiAccess(): Promise<MidiAccessLike | null> {
+async function ensureMidiAccess(): Promise<boolean> {
   if (prefersNativeMidiBridge()) {
     if (midiBackendRef === "native") {
-      return {} as MidiAccessLike;
+      return true;
     }
 
     try {
       const availability = await NativeMidi.isSupported();
       if (!availability.supported) {
         appendDebugLog("[midi] Native Android MIDI bridge is unavailable");
-        return null;
+        throw new Error(NATIVE_MIDI_UNAVAILABLE_STATUS);
       }
       midiBackendRef = "native";
       appendDebugLog("[midi] Native Android MIDI bridge ready");
-      return {} as MidiAccessLike;
+      return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       appendDebugLog(`[midi] Native MIDI initialization failed: ${detail}`);
-      return null;
+      throw error;
     }
   }
 
   if (midiAccessRef) {
     midiBackendRef = "web";
-    return midiAccessRef;
+    return true;
   }
 
-  const nav = navigator as Navigator & {
+  const nav: {
     requestMIDIAccess?: (options?: MidiRequestOptions) => Promise<MidiAccessLike>;
-  };
+  } = navigator;
   if (!nav.requestMIDIAccess) {
     appendDebugLog("[midi] navigator.requestMIDIAccess is unavailable in this browser");
-    return null;
+    throw new Error(WEB_MIDI_UNAVAILABLE_STATUS);
   }
 
   try {
     // Some browsers are picky about options; prefer explicit non-sysex, then fallback.
     try {
-      midiAccessRef = await nav.requestMIDIAccess({ sysex: false }) as unknown as MidiAccessLike;
-    } catch {
-      midiAccessRef = await nav.requestMIDIAccess() as unknown as MidiAccessLike;
+      midiAccessRef = await nav.requestMIDIAccess({ sysex: false });
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      midiAccessRef = await nav.requestMIDIAccess();
     }
     midiBackendRef = "web";
     appendDebugLog("[midi] MIDI access granted");
-    return midiAccessRef;
+    return true;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     appendDebugLog(`[midi] MIDI access failed: ${detail}`);
-    return null;
+    throw error;
   }
 }
 
-async function refreshMidiPorts(): Promise<void> {
-  const access = await ensureMidiAccess();
-  if (!access) {
+function reportMidiError(error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  const message = `MIDI failed: ${detail}. Check the connection and MIDI permissions, then reconnect in the MIDI panel. Local audio remains available.`;
+  appendDebugLog(`[midi] ${message}`);
+  updateSettings({ midiEnabled: false }, message);
+  reportPlatformStatus("midi", message);
+}
+
+async function refreshMidiPorts(): Promise<boolean> {
+  try {
+    await ensureMidiAccess();
+    let ports: MidiPortOption[];
+    if (midiBackendRef === "native") {
+      ports = await collectNativeMidiPorts();
+    } else {
+      if (!midiAccessRef) throw new Error("Web MIDI connection lost");
+      ports = collectWebMidiPorts(midiAccessRef);
+    }
+
     const state = store.getState();
+    const hasSelected = ports.some((port) => port.id === state.settings.midiPortId);
     const settings = {
       ...state.settings,
-      midiPorts: [],
-      midiPortId: "",
+      midiPorts: ports,
+      midiPortId: hasSelected
+        ? state.settings.midiPortId
+        : (ports[0]?.id ?? ""),
     };
     saveSettings(settings);
     store.setState({
       ...state,
       settings,
-      status: midiUnavailableStatusMessage(),
     });
-    appendDebugLog(`[midi] ${midiUnavailableStatusMessage()}`);
-    return;
-  }
+    appendDebugLog(`[midi] Refreshed ${ports.length} MIDI output port${ports.length === 1 ? "" : "s"}`);
 
-  const ports = midiBackendRef === "native"
-    ? await collectNativeMidiPorts()
-    : collectWebMidiPorts(access);
+    if (ports.length === 0) {
+      reportMidiError(new Error("No MIDI outputs detected. Connect a MIDI instrument or enable a virtual MIDI output"));
+      return false;
+    }
 
-  const state = store.getState();
-  const hasSelected = ports.some((port) => port.id === state.settings.midiPortId);
-  const settings = {
-    ...state.settings,
-    midiPorts: ports,
-    midiPortId: hasSelected
-      ? state.settings.midiPortId
-      : (ports[0]?.id ?? ""),
-  };
-  saveSettings(settings);
-  store.setState({
-    ...state,
-    settings,
-  });
-  appendDebugLog(`[midi] Refreshed ${ports.length} MIDI output port${ports.length === 1 ? "" : "s"}`);
-
-  if (ports.length === 0) {
-    store.setState({
-      ...store.getState(),
-      status: "No MIDI outputs detected on this device.",
-    });
-    appendDebugLog("[midi] No MIDI output ports detected");
-  }
-
-  if (!midiStateListenerBound) {
-    await bindMidiStateListener(midiBackendRef ?? "web", midiBackendRef === "web" ? access : undefined);
+    if (!midiStateListenerBound) {
+      await bindMidiStateListener(midiBackendRef ?? "web", midiBackendRef === "web" ? midiAccessRef ?? undefined : undefined);
+    }
+    reportPlatformStatus("midi", "");
+    return true;
+  } catch (error) {
+    reportMidiError(error);
+    return false;
   }
 }
 
 const initialSettings = loadSettings();
 const initialCatalog = transposeCatalogForCentralTone(CATALOG_TEMPLATE, initialSettings.centralTone);
 const savedGraph = loadSavedGraph();
-const startingGraph = normalizeGraphHeads(savedGraph ?? createEmptyGraph());
+const startingGraph = identifyLegacyChords(normalizeGraphHeads(savedGraph ?? createEmptyGraph()), initialCatalog);
 const persistedInteraction = loadInteractionState();
+const initialActiveStyleId = persistedInteraction.activeStyleId ?? "original";
 const initialSavedLoops = loadSavedLoops();
 const initialSelectedNode =
   startingGraph.nodes[startingGraph.selectedNodeId] ??
   startingGraph.nodes[graphHeadIds(startingGraph)[0]];
 const initialSelection = initialSelectedNode
-  ? findChordInCatalog(initialCatalog, initialSelectedNode.chordName)
+  ? findChordInCatalog(initialCatalog, initialSelectedNode.chordName, initialSelectedNode.chordId)
   : null;
-const initialSelectedFamilyIndex = clamp(
+const initialPickerSelection = styleSelection(
+  initialCatalog,
+  initialActiveStyleId,
   Number.isFinite(persistedInteraction.selectedFamilyIndex)
     ? Number(persistedInteraction.selectedFamilyIndex)
     : (initialSelection?.familyIndex ?? 0),
-  0,
-  Math.max(0, initialCatalog.families.length - 1),
-);
-const initialSelectedChordIndex = clamp(
   Number.isFinite(persistedInteraction.selectedChordIndex)
     ? Number(persistedInteraction.selectedChordIndex)
     : (initialSelection?.chordIndex ?? 0),
-  0,
-  Math.max(0, (initialCatalog.families[initialSelectedFamilyIndex]?.chords.length ?? 1) - 1),
 );
+const initialSelectedFamilyIndex = initialPickerSelection.selectedFamilyIndex;
+const initialSelectedChordIndex = initialPickerSelection.selectedChordIndex;
 const initialSceneZoom = clamp(Number(persistedInteraction.sceneZoom) || 1, 0.30, 1.85);
 const initialScenePan = {
   x: Number(persistedInteraction.scenePan?.x) || 0,
@@ -2291,12 +1359,14 @@ const persistedSavedLoopSelectedId =
 
 const store = createStore<AppState>(() => ({
   catalog: initialCatalog,
+  activeStyleId: initialActiveStyleId,
   selectedFamilyIndex: initialSelectedFamilyIndex,
   selectedChordIndex: initialSelectedChordIndex,
   chordFanVisible: persistedInteraction.chordFanVisible === true,
   showSelectedRomanNumeral: false,
   expandedNodeId: null,
-  graphFullView: false,
+  graphFullView: true,
+  graphLoopOnly: false,
   nodeTimingModalNodeId: null,
   graph: startingGraph,
   settings: initialSettings,
@@ -2312,7 +1382,7 @@ const store = createStore<AppState>(() => ({
   ),
   debugInput: "",
   debugLogs: ["[system] Debug footer initialized"],
-  status: initialSelectedNode ? "Ready to play." : "Your loop is empty.",
+  status: styleAvailabilityMessage(initialCatalog, initialActiveStyleId) || (initialSelectedNode ? "Ready to play." : "Your loop is empty."),
   chordPickerMode: "change",
 }));
 
@@ -2352,23 +1422,20 @@ function debugPanelMidiSummary(state: AppState): string[] {
 }
 
 function saveInteractionState(): void {
-  try {
-    const state = store.getState();
-    const payload: PersistedInteractionState = {
-      selectedFamilyIndex: state.selectedFamilyIndex,
-      selectedChordIndex: state.selectedChordIndex,
-      chordFanVisible: state.chordFanVisible,
-      sceneZoom,
-      scenePan,
-      nodeOffsets,
-      savedLoopSelectedId: state.savedLoopSelectedId,
-      savedLoopDraft: state.savedLoopDraft,
-      savedLoopsPage: state.savedLoopsPage,
-    };
-    localStorage.setItem(INTERACTION_STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // ignore storage errors
-  }
+  const state = store.getState();
+  const payload: PersistedInteractionState = {
+    activeStyleId: state.activeStyleId,
+    selectedFamilyIndex: state.selectedFamilyIndex,
+    selectedChordIndex: state.selectedChordIndex,
+    chordFanVisible: state.chordFanVisible,
+    sceneZoom,
+    scenePan,
+    nodeOffsets,
+    savedLoopSelectedId: state.savedLoopSelectedId,
+    savedLoopDraft: state.savedLoopDraft,
+    savedLoopsPage: state.savedLoopsPage,
+  };
+  writeLocal(INTERACTION_STORAGE_KEY, payload);
 }
 
 function updateSettings(patch: Partial<AppSettings>, status?: string): void {
@@ -2386,8 +1453,7 @@ function updateSettings(patch: Partial<AppSettings>, status?: string): void {
   let graph = state.graph;
   if (settings.centralTone !== state.settings.centralTone) {
     catalog = transposeCatalogForCentralTone(CATALOG_TEMPLATE, settings.centralTone);
-    const renameMap = buildChordRenameMap(state.catalog, catalog);
-    graph = applyChordRenameMapToGraph(state.graph, renameMap);
+    graph = transposeGraphChords(state.graph, catalog);
     if (graph !== state.graph) {
       saveGraph(graph);
     }
@@ -2404,7 +1470,7 @@ function updateSettings(patch: Partial<AppSettings>, status?: string): void {
 }
 
 function getSelectedChord(state: AppState): ChordEntry {
-  const family = state.catalog.families[state.selectedFamilyIndex];
+  const family = getSelectedChordFamily(state);
   return family.chords[state.selectedChordIndex] ?? family.chords[0] ?? { full_name: "Cmaj7add9", numeral: "I" };
 }
 
@@ -2441,46 +1507,14 @@ function buildLayout(width: number, height: number): StageLayout {
   };
 }
 
-function makeSegments(
-  count: number,
-  startDeg: number,
-  endDeg: number,
-  inner: number,
-  outer: number,
-  gapDeg: number,
-): Segment[] {
-  if (count <= 0) {
-    return [];
-  }
-
-  const start = (startDeg * Math.PI) / 180;
-  const end = (endDeg * Math.PI) / 180;
-  const total = end - start;
-  const step = total / count;
-  const gap = (gapDeg * Math.PI) / 180;
-
-  const segments: Segment[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const segStart = start + step * index + gap * 0.5;
-    const segEnd = start + step * (index + 1) - gap * 0.5;
-    segments.push({
-      start: segStart,
-      end: segEnd,
-      inner,
-      outer,
-    });
-  }
-  return segments;
-}
-
 function buildSceneGeometry(state: AppState, layout: StageLayout): SceneGeometry {
   const expanded = state.expandedNodeId === state.graph.selectedNodeId
     && !!state.graph.nodes[state.expandedNodeId];
   const chordCount = expanded && state.chordFanVisible
-    ? clamp(getSelectedChordFamily(state).chords.length, 1, MAX_SEGMENTS)
+    ? clamp(getSelectedChordFamily(state).chords.length, 0, MAX_SEGMENTS)
     : 0;
   const familyIndices = expanded
-    ? visibleFamilyIndices(state, Math.min(state.catalog.families.length, MAX_SEGMENTS))
+    ? visibleFamilyIndices(state)
     : [];
   const familyCount = familyIndices.length;
 
@@ -2540,388 +1574,17 @@ function buildSceneGeometry(state: AppState, layout: StageLayout): SceneGeometry
 }
 
 function getSelectedChordFamily(state: AppState): ChordFamily {
-  return state.catalog.families[state.selectedFamilyIndex] ?? state.catalog.families[0] ?? { name: "MAJOR", chords: [] };
+  const family = state.catalog.families[state.selectedFamilyIndex];
+  return family?.styleId === state.activeStyleId ? family : { name: "Unavailable", chords: [] };
 }
 
-function visibleFamilyIndices(state: AppState, count: number): number[] {
-  const length = state.catalog.families.length;
-  const safeCount = clamp(count, 1, length);
-  const out: number[] = [];
-  for (let index = 0; index < safeCount; index += 1) {
-    out.push(index);
-  }
-  return out;
+function visibleFamilyIndices(state: AppState): number[] {
+  return state.catalog.families.flatMap((family, index) => family.styleId === state.activeStyleId ? [index] : []);
 }
 
-class WebGlStage {
-  private canvas: HTMLCanvasElement;
-
-  private gl: WebGLRenderingContext;
-
-  private program: WebGLProgram;
-
-  private frame = 0;
-
-  private currentLayout: StageLayout = buildLayout(1, 1);
-
-  private currentGeometry: SceneGeometry = {
-    chordSegments: [],
-    familySegments: [],
-    familyIndices: [],
-    selectedFamilySegmentIndex: 0,
-    majorBand: { start: 0, end: 0, inner: 0, outer: 0 },
-  };
-
-  private chordActive = 0;
-
-  private familyActive = 0;
-
-  private removeDisabled = 1;
-
-  private uniforms: {
-    resolution: WebGLUniformLocation;
-    time: WebGLUniformLocation;
-    center: WebGLUniformLocation;
-    centerRadius: WebGLUniformLocation;
-    majorBand: WebGLUniformLocation;
-    chordCount: WebGLUniformLocation;
-    chordSegments: WebGLUniformLocation;
-    chordActive: WebGLUniformLocation;
-    familyCount: WebGLUniformLocation;
-    familySegments: WebGLUniformLocation;
-    familyActive: WebGLUniformLocation;
-    addCircle: WebGLUniformLocation;
-    removeCircle: WebGLUniformLocation;
-    removeDisabled: WebGLUniformLocation;
-  };
-
-  constructor(canvas: HTMLCanvasElement) {
-    const gl =
-      (canvas.getContext("webgl2", { antialias: true, alpha: false }) as unknown as WebGLRenderingContext | null) ??
-      (canvas.getContext("webgl", { antialias: true, alpha: false }) as WebGLRenderingContext | null);
-    if (!gl) {
-      throw new Error("WebGL is not supported in this browser");
-    }
-
-    this.canvas = canvas;
-    this.gl = gl;
-    this.program = this.createProgram();
-
-    this.uniforms = {
-      resolution: this.getUniform("u_resolution"),
-      time: this.getUniform("u_time"),
-      center: this.getUniform("u_center"),
-      centerRadius: this.getUniform("u_centerRadius"),
-      majorBand: this.getUniform("u_majorBand"),
-      chordCount: this.getUniform("u_chordCount"),
-      chordSegments: this.getUniform("u_chordSegments"),
-      chordActive: this.getUniform("u_chordActive"),
-      familyCount: this.getUniform("u_familyCount"),
-      familySegments: this.getUniform("u_familySegments"),
-      familyActive: this.getUniform("u_familyActive"),
-      addCircle: this.getUniform("u_addCircle"),
-      removeCircle: this.getUniform("u_removeCircle"),
-      removeDisabled: this.getUniform("u_removeDisabled"),
-    };
-
-    const vertices = new Float32Array([
-      -1, -1,
-      1, -1,
-      -1, 1,
-      -1, 1,
-      1, -1,
-      1, 1,
-    ]);
-
-    const vertexBuffer = gl.createBuffer();
-    if (!vertexBuffer) {
-      throw new Error("Failed to allocate vertex buffer");
-    }
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-
-    const positionLoc = gl.getAttribLocation(this.program, "a_position");
-    gl.enableVertexAttribArray(positionLoc);
-    gl.vertexAttribPointer(positionLoc, 2, gl.FLOAT, false, 0, 0);
-  }
-
-  private getUniform(name: string): WebGLUniformLocation {
-    const location = this.gl.getUniformLocation(this.program, name);
-    if (!location) {
-      throw new Error(`Missing uniform ${name}`);
-    }
-    return location;
-  }
-
-  private createShader(type: number, source: string): WebGLShader {
-    const shader = this.gl.createShader(type);
-    if (!shader) {
-      throw new Error("Failed to create shader");
-    }
-    this.gl.shaderSource(shader, source);
-    this.gl.compileShader(shader);
-    if (!this.gl.getShaderParameter(shader, this.gl.COMPILE_STATUS)) {
-      const info = this.gl.getShaderInfoLog(shader) ?? "";
-      this.gl.deleteShader(shader);
-      throw new Error(`Shader compilation error: ${info}`);
-    }
-    return shader;
-  }
-
-  private createProgram(): WebGLProgram {
-    const vertexSource = `
-      attribute vec2 a_position;
-      void main() {
-        gl_Position = vec4(a_position, 0.0, 1.0);
-      }
-    `;
-
-    const fragmentSource = `
-      precision mediump float;
-
-      const int MAX_SEGMENTS = ${MAX_SEGMENTS};
-
-      uniform vec2 u_resolution;
-      uniform float u_time;
-      uniform vec2 u_center;
-      uniform float u_centerRadius;
-      uniform vec4 u_majorBand;
-      uniform int u_chordCount;
-      uniform vec4 u_chordSegments[MAX_SEGMENTS];
-      uniform int u_chordActive;
-      uniform int u_familyCount;
-      uniform vec4 u_familySegments[MAX_SEGMENTS];
-      uniform int u_familyActive;
-      uniform vec3 u_addCircle;
-      uniform vec3 u_removeCircle;
-      uniform float u_removeDisabled;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-
-      float softCircle(vec2 p, vec2 center, float radius, float blur) {
-        float d = distance(p, center) - radius;
-        return 1.0 - smoothstep(-blur, blur, d);
-      }
-
-      bool angleInRange(float a, float s, float e) {
-        float twoPi = 6.28318530718;
-        float angle = mod(a + twoPi, twoPi);
-        float start = mod(s + twoPi, twoPi);
-        float end = mod(e + twoPi, twoPi);
-        if (start <= end) {
-          return angle >= start && angle <= end;
-        }
-        return angle >= start || angle <= end;
-      }
-
-      float ringSegment(vec2 p, vec2 center, vec4 seg) {
-        vec2 d = p - center;
-        float r = length(d);
-        float a = atan(d.y, d.x);
-        if (!angleInRange(a, seg.x, seg.y)) {
-          return 0.0;
-        }
-
-        float radial = max(seg.z - r, r - seg.w);
-        float fill = 1.0 - smoothstep(-1.2, 1.8, radial);
-        return fill;
-      }
-
-      float ringBorder(vec2 p, vec2 center, vec4 seg, float thickness) {
-        vec2 d = p - center;
-        float r = length(d);
-        float a = atan(d.y, d.x);
-        if (!angleInRange(a, seg.x, seg.y)) {
-          return 0.0;
-        }
-        float edge = min(abs(r - seg.z), abs(r - seg.w));
-        return 1.0 - smoothstep(thickness, thickness + 2.2, edge);
-      }
-
-      void main() {
-        vec2 uv = gl_FragCoord.xy;
-
-        vec3 bg = vec3(0.04, 0.06, 0.11);
-        float vignette = smoothstep(1.22, 0.22, length((uv - u_center) / vec2(u_resolution.x * 0.52, u_resolution.y * 0.65)));
-        bg += vec3(0.03, 0.07, 0.16) * vignette;
-        bg += vec3(0.04, 0.07, 0.12) * (hash(uv * 0.012 + u_time * 0.03) - 0.5) * 0.09;
-
-        vec3 color = bg;
-
-        float centerGlow = softCircle(uv, u_center, u_centerRadius + 28.0, 95.0);
-        color += vec3(0.02, 0.1, 0.21) * centerGlow;
-
-        float core = softCircle(uv, u_center, u_centerRadius, 2.0);
-        color = mix(color, vec3(0.03, 0.06, 0.14), core * 0.92);
-
-        float coreBorder = abs(distance(uv, u_center) - u_centerRadius);
-        float coreStroke = 1.0 - smoothstep(0.8, 3.0, coreBorder);
-        color += vec3(0.28, 0.48, 0.95) * coreStroke;
-
-        float majorFill = ringSegment(uv, u_center, u_majorBand);
-        float majorBorder = ringBorder(uv, u_center, u_majorBand, 0.9);
-        color = mix(color, vec3(0.23, 0.13, 0.03), majorFill * 0.96);
-        color += vec3(1.0, 0.72, 0.22) * majorBorder;
-
-        for (int i = 0; i < MAX_SEGMENTS; i += 1) {
-          if (i < u_chordCount) {
-            vec4 seg = u_chordSegments[i];
-            float fill = ringSegment(uv, u_center, seg);
-            float border = ringBorder(uv, u_center, seg, 0.9);
-            float active = float(i == u_chordActive);
-            vec3 base = mix(vec3(0.03, 0.06, 0.14), vec3(0.07, 0.19, 0.28), active);
-            vec3 line = mix(vec3(0.26, 0.43, 0.86), vec3(0.45, 0.87, 1.0), active);
-            color = mix(color, base, fill * 0.94);
-            color += line * border;
-          }
-
-          if (i < u_familyCount) {
-            vec4 seg2 = u_familySegments[i];
-            float fill2 = ringSegment(uv, u_center, seg2);
-            float border2 = ringBorder(uv, u_center, seg2, 0.9);
-            float active2 = float(i == u_familyActive);
-            vec3 base2 = mix(vec3(0.03, 0.05, 0.12), vec3(0.08, 0.15, 0.26), active2);
-            vec3 line2 = mix(vec3(0.24, 0.41, 0.84), vec3(0.53, 0.85, 1.0), active2);
-            color = mix(color, base2, fill2 * 0.92);
-            color += line2 * border2;
-          }
-        }
-
-        float addFill = softCircle(uv, u_addCircle.xy, u_addCircle.z, 2.0);
-        float addBorder = 1.0 - smoothstep(0.8, 3.0, abs(distance(uv, u_addCircle.xy) - u_addCircle.z));
-        color = mix(color, vec3(0.04, 0.08, 0.16), addFill * 0.93);
-        color += vec3(0.44, 0.78, 1.0) * addBorder;
-
-        float remFill = softCircle(uv, u_removeCircle.xy, u_removeCircle.z, 2.0);
-        float remBorder = 1.0 - smoothstep(0.8, 3.0, abs(distance(uv, u_removeCircle.xy) - u_removeCircle.z));
-        vec3 remLine = mix(vec3(0.42, 0.47, 0.72), vec3(0.95, 0.82, 0.52), 1.0 - u_removeDisabled);
-        color = mix(color, vec3(0.04, 0.08, 0.16), remFill * 0.93);
-        color += remLine * remBorder;
-
-        float spark = hash(uv * 0.032 + vec2(10.3, -6.2));
-        color += vec3(0.35, 0.72, 1.0) * smoothstep(0.997, 1.0, spark) * 0.5;
-
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `;
-
-    const vertexShader = this.createShader(this.gl.VERTEX_SHADER, vertexSource);
-    const fragmentShader = this.createShader(this.gl.FRAGMENT_SHADER, fragmentSource);
-
-    const program = this.gl.createProgram();
-    if (!program) {
-      throw new Error("Failed to create program");
-    }
-
-    this.gl.attachShader(program, vertexShader);
-    this.gl.attachShader(program, fragmentShader);
-    this.gl.linkProgram(program);
-
-    if (!this.gl.getProgramParameter(program, this.gl.LINK_STATUS)) {
-      const info = this.gl.getProgramInfoLog(program) ?? "";
-      throw new Error(`Program link error: ${info}`);
-    }
-
-    this.gl.useProgram(program);
-    return program;
-  }
-
-  setScene(state: AppState, layout: StageLayout, geometry: SceneGeometry): void {
-    this.currentLayout = layout;
-    this.currentGeometry = geometry;
-    this.chordActive = clamp(state.selectedChordIndex, 0, geometry.chordSegments.length - 1);
-    this.familyActive = clamp(state.selectedFamilyIndex, 0, geometry.familySegments.length - 1);
-    this.removeDisabled = graphSequence(state.graph).length <= 1 ? 1 : 0;
-  }
-
-  private resizeViewport(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.floor(rect.width * dpr));
-    const height = Math.max(1, Math.floor(rect.height * dpr));
-
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
-
-    this.gl.viewport(0, 0, width, height);
-  }
-
-  draw(nowMs: number): void {
-    this.frame = nowMs * 0.001;
-    this.resizeViewport();
-
-    const gl = this.gl;
-    gl.useProgram(this.program);
-
-    const dpr = window.devicePixelRatio || 1;
-    const resX = this.currentLayout.width * dpr;
-    const resY = this.currentLayout.height * dpr;
-
-    gl.uniform2f(this.uniforms.resolution, resX, resY);
-    gl.uniform1f(this.uniforms.time, this.frame);
-    gl.uniform2f(this.uniforms.center, this.currentLayout.centerX * dpr, this.currentLayout.centerY * dpr);
-    gl.uniform1f(this.uniforms.centerRadius, this.currentLayout.centerRadius * dpr);
-
-    const major = this.currentGeometry.majorBand;
-    gl.uniform4f(
-      this.uniforms.majorBand,
-      major.start,
-      major.end,
-      major.inner * dpr,
-      major.outer * dpr,
-    );
-
-    const chordData = new Float32Array(MAX_SEGMENTS * 4);
-    for (let index = 0; index < this.currentGeometry.chordSegments.length; index += 1) {
-      const seg = this.currentGeometry.chordSegments[index];
-      const offset = index * 4;
-      chordData[offset] = seg.start;
-      chordData[offset + 1] = seg.end;
-      chordData[offset + 2] = seg.inner * dpr;
-      chordData[offset + 3] = seg.outer * dpr;
-    }
-
-    const familyData = new Float32Array(MAX_SEGMENTS * 4);
-    for (let index = 0; index < this.currentGeometry.familySegments.length; index += 1) {
-      const seg = this.currentGeometry.familySegments[index];
-      const offset = index * 4;
-      familyData[offset] = seg.start;
-      familyData[offset + 1] = seg.end;
-      familyData[offset + 2] = seg.inner * dpr;
-      familyData[offset + 3] = seg.outer * dpr;
-    }
-
-    gl.uniform1i(this.uniforms.chordCount, this.currentGeometry.chordSegments.length);
-    gl.uniform4fv(this.uniforms.chordSegments, chordData);
-    gl.uniform1i(this.uniforms.chordActive, this.chordActive);
-
-    gl.uniform1i(this.uniforms.familyCount, this.currentGeometry.familySegments.length);
-    gl.uniform4fv(this.uniforms.familySegments, familyData);
-    gl.uniform1i(this.uniforms.familyActive, this.familyActive);
-
-    gl.uniform3f(
-      this.uniforms.addCircle,
-      this.currentLayout.addX * dpr,
-      this.currentLayout.addY * dpr,
-      this.currentLayout.actionRadius * dpr,
-    );
-
-    gl.uniform3f(
-      this.uniforms.removeCircle,
-      this.currentLayout.removeX * dpr,
-      this.currentLayout.removeY * dpr,
-      this.currentLayout.actionRadius * 0.88 * dpr,
-    );
-
-    gl.uniform1f(this.uniforms.removeDisabled, this.removeDisabled);
-
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-  }
+function findPickerChord(state: AppState, node: GraphNode | undefined): { familyIndex: number; chordIndex: number } | null {
+  const match = node ? findChordInCatalog(state.catalog, node.chordName, node.chordId) : null;
+  return match && state.catalog.families[match.familyIndex].styleId === state.activeStyleId ? match : null;
 }
 
 type DiagramView = "piano" | "guitar" | "triads";
@@ -2937,20 +1600,13 @@ let triadPosition = "";
 let guitarShapeKey = "";
 let guitarShapeIndex = 0;
 let guitarShapes: GuitarShape[] = [];
-try {
-  const saved = JSON.parse(localStorage.getItem(PANEL_STORAGE_KEY) ?? "null");
-  if (typeof saved?.progressionOpen === "boolean") progressionOpen = saved.progressionOpen;
-  if (typeof saved?.chordNotesOpen === "boolean") chordNotesOpen = saved.chordNotesOpen;
-} catch (error) {
-  console.warn("Could not restore chord panel preferences", error);
+const savedPanels = readLocal(PANEL_STORAGE_KEY);
+if (savedPanels !== undefined) {
+  ({ progressionOpen, chordNotesOpen } = sanitizePanels(savedPanels, storageReporter(PANEL_STORAGE_KEY, "recovery")));
 }
 
 function saveChordPanelPreferences(): void {
-  try {
-    localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ progressionOpen, chordNotesOpen }));
-  } catch (error) {
-    console.warn("Could not save chord panel preferences", error);
-  }
+  writeLocal(PANEL_STORAGE_KEY, { progressionOpen, chordNotesOpen });
 }
 
 function diagramNode(state: AppState): GraphNode | null {
@@ -2963,7 +1619,8 @@ function diagramNode(state: AppState): GraphNode | null {
 
 function diagramNotes(state: AppState, node: GraphNode): { notes: number[]; names: string[]; root: number | null; midi: number[] } {
   const custom = resolveNodeCustomPlaybackData(state, node);
-  const match = custom ? null : findChordInCatalog(state.catalog, node.chordName);
+  if (node.customChordEnabled === true && !custom) return { notes: [], names: [], root: null, midi: [] };
+  const match = custom ? null : findChordInCatalog(state.catalog, node.chordName, node.chordId);
   const chord = match ? state.catalog.families[match.familyIndex]?.chords[match.chordIndex] : null;
   const midi = custom?.midiNotes ?? (chord ? chordToMidi(chord) : []);
   const notes = pitchClasses(midi);
@@ -2984,62 +1641,65 @@ function precedingDiagramNode(state: AppState, node: GraphNode): GraphNode | nul
   return group[(index - 1 + group.length) % group.length];
 }
 
-function pianoDiagram(notes: number[], names: string[], root: number | null): string {
-  const white = [0, 2, 4, 5, 7, 9, 11];
-  const black = [{ note: 1, left: 1 }, { note: 3, left: 2 }, { note: 6, left: 4 }, { note: 8, left: 5 }, { note: 10, left: 6 }];
-  const label = (note: number) => names[notes.indexOf(note)] ?? semitoneToNote(note, false);
-  const isRoot = (note: number) => note === root && notes.includes(note);
-  const keyLabel = (note: number) => `${isRoot(note) ? '<small>root</small>' : ""}<span>${escapeHtml(label(note))}</span>`;
-  const rootLabel = root !== null && notes.includes(root) ? `; root ${label(root)}` : "";
-  return `<div class="piano-diagram" role="img" aria-label="Piano octave: ${escapeAttr(names.join(", ") + rootLabel)}">
-    ${white.map((note) => `<div class="piano-white ${notes.includes(note) ? "active" : ""} ${isRoot(note) ? "root" : ""}">${keyLabel(note)}</div>`).join("")}
-    ${black.map(({ note, left }) => `<div class="piano-black ${notes.includes(note) ? "active" : ""} ${isRoot(note) ? "root" : ""}" style="left: ${left * 100 / 7}%">${notes.includes(note) ? keyLabel(note) : ""}</div>`).join("")}
-  </div>`;
-}
-
-function pianoVoicingDiagram(midi: number[], notes: number[], names: string[], root: number | null): string {
-  const whiteClasses = [0, 2, 4, 5, 7, 9, 11];
-  const isWhite = (note: number) => whiteClasses.includes(note % 12);
-  const { first, last } = pianoVoicingRange(midi);
-  const white = Array.from({ length: last - first + 1 }, (_, index) => first + index).filter(isWhite);
-  const black = Array.from({ length: last - first + 1 }, (_, index) => first + index).filter((note) => !isWhite(note));
-  const name = (note: number) => names[notes.indexOf(note % 12)] ?? semitoneToNote(note % 12, false);
-  const label = (note: number) => `${name(note)}${Math.floor(note / 12) - 1}`;
-  const isRoot = (note: number) => midi.includes(note) && note % 12 === root;
-  const showKeyLabels = white.length <= 12;
-  const keyLabel = (note: number) => showKeyLabels ? `${isRoot(note) ? '<small>root</small>' : ""}<span>${escapeHtml(midi.includes(note) ? label(note) : name(note))}</span>` : "";
-  return `<div class="piano-range-scroll"><div class="piano-diagram" role="img" aria-label="Suggested piano voicing: ${escapeAttr(midi.map(label).join(", "))}">
-    ${white.map((note) => `<div class="piano-white ${midi.includes(note) ? "active" : ""} ${isRoot(note) ? "root" : ""}">${keyLabel(note)}</div>`).join("")}
-    ${black.map((note) => {
-      const left = white.filter((value) => value < note).length * 100 / white.length;
-      const transform = note === first ? "translateX(0)" : note === last ? "translateX(-100%)" : "translateX(-50%)";
-      return `<div class="piano-black ${midi.includes(note) ? "active" : ""} ${isRoot(note) ? "root" : ""}" style="left:${left}%;width:${Math.min(9, 70 / white.length)}%;transform:${transform}">${midi.includes(note) ? keyLabel(note) : ""}</div>`;
-    }).join("")}
-  </div></div>${showKeyLabels ? "" : '<p class="diagram-message">Wide voicing; note names are shown below.</p>'}`;
-}
-
-function guitarDiagram(shape: GuitarShape, notes: number[], names: string[], showBarre = false): string {
-  const tuning = [40, 45, 50, 55, 59, 64];
-  const start = guitarDiagramStartFret(shape);
-  const barre = showBarre ? guitarBarre(shape) : null;
-  const strings = tuning.map((_, index) => {
-    const x = 35 + index * 27;
-    const fret = shape[index];
-    const marker = fret === null ? "×" : fret === 0 ? "○" : "";
-    const pitch = fret === null ? 0 : (tuning[index] + fret) % 12;
-    const name = names[notes.indexOf(pitch)] ?? semitoneToNote(pitch, false);
-    const y = 44 + ((fret ?? 0) - start + 0.5) * 32;
-    return `<line x1="${x}" y1="44" x2="${x}" y2="204" class="guitar-string"/>
-      <text x="${x}" y="32" class="guitar-marker">${marker}</text>
-      ${fret !== null && fret > 0 ? `<circle cx="${x}" cy="${y}" r="10" class="guitar-dot"/><text x="${x}" y="${y + 4}" class="guitar-note">${escapeHtml(name)}</text>` : ""}
-      <text x="${x}" y="225" class="guitar-string-label">${["E", "A", "D", "G", "B", "e"][index]}</text>`;
-  }).join("");
-  const barreDescription = barre ? `; barre at fret ${barre.fret}, strings ${6 - barre.from} to ${6 - barre.to}` : "";
-  return `<svg class="guitar-diagram" viewBox="0 0 205 235" role="img" aria-label="Guitar shape, strings 6 to 1: ${shape.map((fret) => fret === null ? "muted" : fret === 0 ? "open" : `fret ${fret}`).join(", ")}${barreDescription}">
-    ${Array.from({ length: 6 }, (_, index) => `<line x1="35" y1="${44 + index * 32}" x2="170" y2="${44 + index * 32}" class="guitar-fret ${index === 0 && start === 1 ? "guitar-nut" : ""}"/>`).join("")}
-    ${start > 1 ? `<text x="10" y="65" class="guitar-string-label">${start}fr</text>` : ""}
-    ${barre ? `<line x1="${35 + barre.from * 27}" x2="${35 + barre.to * 27}" y1="${44 + (barre.fret - start + 0.5) * 32}" y2="${44 + (barre.fret - start + 0.5) * 32}" class="guitar-barre"/>` : ""}${strings}
-  </svg>`;
+function openChordSheet(state: AppState): void {
+  const groups = progressionGroups(state.graph);
+  if (!groups.length) return;
+  const shapes = new Map<string, GuitarShape | null>();
+  const dialog = document.createElement("dialog");
+  dialog.className = "chord-sheet-dialog";
+  dialog.setAttribute("aria-labelledby", "chord-sheet-title");
+  dialog.innerHTML = `
+    <div class="chord-sheet-toolbar">
+      <strong>Chord sheet preview</strong>
+      <div><button type="button" data-sheet-print>Print / Save as PDF</button><button type="button" data-sheet-close aria-label="Close chord sheet">×</button></div>
+    </div>
+    <article class="chord-sheet">
+      <header class="chord-sheet-header">
+        <h1 id="chord-sheet-title">${escapeHtml((state.savedLoopDraft.trim() || "Untitled loop").replaceAll("_", " "))}</h1>
+        <p>${state.settings.bpm} BPM · ${escapeHtml(state.settings.timeSignature)} time · Central tone ${escapeHtml(state.settings.centralTone)}</p>
+      </header>
+      <p class="chord-sheet-note">Piano shows pitch classes; guitar shapes use standard tuning. Suggested diagrams may differ from playback.</p>
+      ${groups.map((group, groupIndex) => `<section class="chord-sheet-group">
+        <h2>${groups.length > 1 ? `Loop ${groupIndex + 1} · plays in parallel` : "Progression"}</h2>
+        <div class="chord-sheet-steps">${group.map((node, index) => {
+          const { notes, names, root } = diagramNotes(state, node);
+          const key = notes.join(",");
+          if (notes.length && !shapes.has(key)) shapes.set(key, fullChordShapes(notes)[0] ?? null);
+          const shape = shapes.get(key);
+          return `<section class="chord-sheet-step">
+            <h3>${index + 1}. ${escapeHtml(effectiveNodeChordLabel(state, node))}</h3>
+            <p>${escapeHtml(bpcLabel(effectiveBeatsPerChordForNode(state, node.id)))}${node.muted ? " · muted" : ""}</p>
+            ${notes.length ? `<p class="chord-sheet-notes">${escapeHtml(names.join(" – "))}</p>
+              <div class="chord-sheet-diagrams">
+                <div><h4>Piano</h4>${pianoDiagram(notes, names, root)}</div>
+                <div><h4>Guitar</h4>${shape ? guitarDiagram(shape, notes, names, true) : "<p>No playable full chord shape found in standard tuning.</p>"}</div>
+              </div>` : "<p>Notes are unavailable for this chord.</p>"}
+          </section>`;
+        }).join("")}</div>
+      </section>`).join("")}
+    </article>`;
+  document.body.append(dialog);
+    let historyHandled = false;
+    const closeSheet = (): void => {
+      historyHandled = true;
+      dialog.close();
+      closeModalHistoryEntry("sheet");
+    };
+    dialog.querySelector<HTMLButtonElement>("[data-sheet-close]")?.addEventListener("click", closeSheet);
+  dialog.querySelector<HTMLButtonElement>("[data-sheet-print]")?.addEventListener("click", () => window.print());
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSheet();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    root.querySelector<HTMLElement>(".loop-actions summary")?.focus({ preventScroll: true });
+    if (!historyHandled && !dialog.hasAttribute("data-history-closing")) closeModalHistoryEntry("sheet");
+  });
+  dialog.showModal();
+  pushModalHistoryEntry({ kind: "sheet", trigger: null });
 }
 
 function buildChordNotes(state: AppState): string {
@@ -3137,7 +1797,12 @@ function updateChordNotes(): void {
   const panel = root.querySelector<HTMLElement>("[data-chord-notes-body]");
   const summary = root.querySelector<HTMLElement>("[data-chord-notes-summary]");
   const key = `${performPlaying}-${node?.id ?? "none"}`;
-  if (summary) summary.textContent = node ? `${performPlaying ? "Playing" : "Selected"} · ${effectiveNodeChordLabel(state, node)}${node.muted ? " · muted" : ""}` : "No chord selected";
+  if (summary) {
+    const notes = node && !loopModeEdit ? diagramNotes(state, node).names : [];
+    summary.textContent = node
+      ? `${performPlaying ? "Playing" : "Selected"} · ${effectiveNodeChordLabel(state, node)}${node.muted ? " · muted" : ""}${!loopModeEdit ? ` · ${notes.length ? notes.join(" – ") : "Notes unavailable"}` : ""}`
+      : "No chord selected";
+  }
   if (!panel || panel.dataset.chordKey === key) return;
   const focusKey = document.activeElement instanceof HTMLElement && panel.contains(document.activeElement)
     ? document.activeElement.dataset.focusKey
@@ -3199,6 +1864,13 @@ function bindChordNotes(panel: HTMLElement): void {
   });
 }
 
+function rhythmSlider(label: string, setting: string, max: number, value: number): string {
+  return `<div class="rhythm-control">
+    <label class="rhythm-control-heading"><span>${label}</span><span class="rhythm-value"><input type="number" min="0" max="${max}" value="${value}" data-tone-setting="${setting}" aria-label="${label}" /><span aria-hidden="true">%</span></span></label>
+    <input type="range" min="0" max="${max}" value="${value}" data-tone-setting="${setting}-slider" data-tone-range="${setting}" aria-label="${label} slider" />
+  </div>`;
+}
+
 function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geometry: SceneGeometry): void {
   const activeNodeTimingInput = document.activeElement instanceof HTMLInputElement && document.activeElement.matches("input[data-node-timing-input='custom-chord']")
     ? document.activeElement
@@ -3224,42 +1896,106 @@ function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geom
   const groups = progressionGroups(state.graph);
   const selectedLabel = selectedNode ? effectiveNodeChordLabel(state, selectedNode) : "chord";
   const isAdding = state.chordPickerMode === "add-layer";
-  const firstChordName = initialChordName(state.catalog);
+  const firstChordName = family.chords[0]?.full_name ?? "chord";
   const progressionName = state.savedLoopDraft.trim() || "untitled_loop";
   const status = escapeHtml(state.status);
+  const auditionNotes = !loopModeEdit && selectedNode ? diagramNotes(state, selectedNode).names : [];
   const initialIds = new Set(graphHeadIds(state.graph));
   const midiPort = state.settings.midiPorts.find((port) => port.id === state.settings.midiPortId);
   const midiReady = state.settings.midiEnabled && midiBackendRef !== null && !!midiPort;
   const midiLabel = midiReady ? midiPort.name : state.settings.midiEnabled ? "Reconnect MIDI" : "Connect MIDI";
+  const viewActionLabel = state.graphLoopOnly ? "Exit full view" : state.graphFullView ? "Loop only view" : "Full view";
+  const platformStatusMarkup = `<p class="platform-status" data-platform-status role="status" ${Object.values(platformStatuses).some(Boolean) ? "" : "hidden"}>${escapeHtml(Object.values(platformStatuses).filter(Boolean).join(" "))}</p>`;
 
   rootEl.innerHTML = `
-    <div class="stage-shell ${state.graphFullView ? "graph-full-view" : ""} ${state.expandedNodeId !== null ? "picker-expanded" : ""}">
+    <div class="stage-shell ${state.graphFullView ? "graph-full-view" : ""} ${state.graphLoopOnly ? "graph-loop-only" : ""} ${state.expandedNodeId !== null ? "picker-expanded" : ""}">
       <header class="app-header">
-        <div class="brand"><span class="brand-mark" aria-hidden="true">✳</span><div><span class="brand-name">sonic saucepan</span><span class="brand-subtitle">your little loop lab</span></div></div>
+        <div class="brand"><button class="brand-mark app-menu-trigger" data-action="app-menu" data-focus-key="app-menu" type="button" aria-label="Open app menu" aria-haspopup="dialog" aria-expanded="${state.settings.showAppMenuPanel}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="brand-name">sonic saucepan</span><span class="brand-subtitle">your little loop lab</span></div></div>
         <div class="header-actions">
           <button class="header-button midi-button ${midiReady ? "connected" : ""}" data-action="settings" data-focus-key="midi" type="button" aria-label="${escapeAttr(midiLabel)}" title="${escapeAttr(midiLabel)}"><span class="midi-dot"></span><span class="midi-label-full">${escapeHtml(midiLabel)}</span><span class="midi-label-short" aria-hidden="true">MIDI</span></button>
           <button class="header-button" data-action="saved-loops" data-focus-key="saved" type="button">Loops</button>
         </div>
+        ${state.graphLoopOnly ? "" : storageStatusMarkup() + platformStatusMarkup}
       </header>
       <main class="workspace">
         <section class="graph-panel" aria-label="Chord graph">
           <div class="graph-heading">
             <div><span class="eyebrow">YOUR LOOP</span><h1>${escapeHtml(progressionName.replaceAll("_", " "))}</h1></div>
-            <button class="key-pill" data-action="settings" data-focus-key="key" type="button" aria-label="Change central tone, currently ${escapeAttr(state.settings.centralTone)}"><span class="key-pill-label">Central tone</span><strong>${escapeHtml(state.settings.centralTone)}</strong><span class="key-pill-arrow" aria-hidden="true"></span></button>
+            <div class="key-popover-anchor">
+              <button class="key-pill" data-action="tone-popover" data-focus-key="key" type="button" aria-label="Change key and tempo, currently ${escapeAttr(state.settings.centralTone)}, ${state.settings.bpm} BPM" aria-haspopup="dialog" aria-expanded="${tonePopoverOpen}"><span class="key-pill-label">Key & tempo</span><strong>${escapeHtml(state.settings.centralTone)}</strong><span data-key-tempo-bpm>${state.settings.bpm} BPM</span><span class="key-pill-arrow" aria-hidden="true"></span></button>
+              ${tonePopoverOpen ? `
+                <section class="tone-popover" role="dialog" aria-label="Key and tempo" tabindex="-1">
+                  <div class="tone-popover-heading"><strong>Key & tempo</strong><button type="button" data-tone-action="close" aria-label="Close key and tempo">×</button></div>
+                  <p class="panel-intro">Changing the central tone transposes the progression.</p>
+                  <div class="tone-control">
+                    <span class="tone-control-label">Central tone</span>
+                    <div class="tone-row">
+                      <button type="button" data-tone-action="tone-prev" aria-label="Previous central tone">‹</button>
+                      <select data-tone-setting="central-tone" aria-label="Central tone">${CENTRAL_TONES.map((tone) => `<option value="${escapeAttr(tone)}" ${tone === state.settings.centralTone ? "selected" : ""}>${escapeHtml(tone)}</option>`).join("")}</select>
+                      <button type="button" data-tone-action="tone-next" aria-label="Next central tone">›</button>
+                    </div>
+                  </div>
+                  <div class="tempo-control">
+                    <label class="tempo-heading"><span>Tempo</span><span class="tempo-value"><input type="number" min="40" max="240" step="1" value="${state.settings.bpm}" data-tone-setting="bpm" aria-label="Tempo in BPM" /><span aria-hidden="true">BPM</span></span></label>
+                    <div class="bpm-row">
+                      <button type="button" data-tone-action="bpm-minus" aria-label="Decrease BPM">−</button>
+                      <input type="range" min="40" max="240" step="1" value="${state.settings.bpm}" data-tone-setting="bpm-slider" data-tone-range="bpm" aria-label="Tempo slider" />
+                      <button type="button" data-tone-action="bpm-plus" aria-label="Increase BPM">+</button>
+                    </div>
+                  </div>
+                  <details class="rhythm-section">
+                    <summary>Rhythm / timing</summary>
+                    <div class="rhythm-grid">
+                      <label><span>Time signature</span><select data-tone-setting="time-signature" aria-label="Time signature">${TIME_SIGNATURES.map((v) => `<option value="${v}" ${v === state.settings.timeSignature ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+                      <label><span>Beats per chord</span><select data-tone-setting="beats-per-chord" aria-label="Beats per chord">${BEATS_PER_CHORD_OPTIONS.map((v) => `<option value="${v}" ${v === state.settings.beatsPerChord ? "selected" : ""}>${bpcLabel(v)}</option>`).join("")}</select></label>
+                      ${rhythmSlider("Swing", "swing", 75, state.settings.swing)}
+                      ${rhythmSlider("Humanize", "humanize", 100, state.settings.humanizeAmount)}
+                      ${rhythmSlider("Accent strength", "accent", 150, state.settings.accentStrength)}
+                      ${rhythmSlider("Layer width", "layer-width", 100, state.settings.layerWidth)}
+                    </div>
+                  </details>
+                </section>
+              ` : ""}
+            </div>
           </div>
+          ${state.graphLoopOnly ? `<div class="graph-notices">${storageStatusMarkup()}${platformStatusMarkup}</div>` : ""}
           <div class="graph-canvas-wrap">
-            <canvas class="webgl-stage" aria-label="Chord graph. Select a node and use the graph controls to copy or remove it."></canvas>
+            <canvas class="webgl-stage" aria-label="Chord graph. Open Keyboard controls for accessible graph nodes and commands."></canvas>
             <div class="overlay" aria-hidden="true"></div>
-            ${sequence.length === 0 ? `<div class="canvas-empty-state"><span>Start your loop</span><button class="canvas-empty-add" data-action="start-loop" data-focus-key="empty-add" type="button">+ Add ${escapeHtml(firstChordName)}</button>${state.graphFullView ? "" : "<small>Or choose another chord in the progression</small>"}</div>` : `<div class="canvas-hint">${state.expandedNodeId !== null ? "Choose a group, then a chord <span>·</span> Tap node to close" : "+ copies a chord <span>·</span> × removes it <span>·</span> Tap a node to explore"}</div>`}
+            ${sequence.length === 0 ? `<div class="canvas-empty-state"><span>${loopModeEdit ? "Start your loop" : "No chords to play"}</span><button class="canvas-empty-add" data-action="start-loop" data-focus-key="empty-add" type="button" ${loopModeEdit ? "" : 'disabled title="Switch to Edit mode to add chords"'}>+ Add ${escapeHtml(firstChordName)}</button>${!loopModeEdit ? "<small>Switch to Edit mode or use the progression editor to add chords</small>" : state.graphFullView ? "" : "<small>Or choose another chord in the progression</small>"}</div>` : !loopModeEdit && selectedNode ? `<div class="canvas-hint audition-hint" role="status"><strong>Selected · ${escapeHtml(selectedLabel)}</strong><span>Notes: ${auditionNotes.length ? escapeHtml(auditionNotes.join(" – ")) : "unavailable"}</span><small>${status}</small></div>` : `<div class="canvas-hint">${state.expandedNodeId !== null ? "Choose a group, then a chord <span>·</span> Tap node to close" : "+ copies a chord <span>·</span> × removes it <span>·</span> Tap a node to explore"}</div>`}
+            <details class="graph-keyboard" ${graphKeyboardOpen ? "open" : ""}>
+              <summary data-focus-key="graph-keyboard">Keyboard controls</summary>
+              <div class="graph-keyboard-content">
+                <p>${loopModeEdit ? "While focus is here: [ / ] previous / next node; C copy; Delete remove; arrows pan; Shift + arrows move node; F fit; + / − zoom; O open or close picker; D chord details." : "Choose a node to play it and see its notes. [ / ] previous / next node; arrows pan; F fits; + / − zoom."}</p>
+                ${loopModeEdit ? "<p>Choose a node, then open the picker and choose a group and chord. Escape closes the picker.</p>" : ""}
+                <div class="graph-keyboard-nodes" role="group" aria-label="Graph nodes">
+                  ${groups.map((group, groupIndex) => group.map((node, index) => {
+                    const playing = Object.values(performTracks).some((track) => track.cursorNodeId === node.id);
+                    const name = `Loop ${groupIndex + 1}, step ${index + 1}, ${effectiveNodeChordLabel(state, node)}${initialIds.has(node.id) ? ", loop head" : ""}${node.muted ? ", muted" : ""}`;
+                    return `<button type="button" data-graph-node="${node.id}" data-focus-key="graph-node-${node.id}" data-node-name="${escapeAttr(name)}" aria-label="${escapeAttr(name + (playing ? ", playing" : ""))}" aria-pressed="${node.id === state.graph.selectedNodeId}">${escapeHtml(effectiveNodeChordLabel(state, node))}${initialIds.has(node.id) ? " ↻" : ""}</button>`;
+                  }).join("")).join("") || "<span>No graph nodes yet.</span>"}
+                </div>
+                ${selectedNode ? `<button type="button" data-graph-picker data-focus-key="graph-picker" aria-expanded="${state.expandedNodeId !== null}" ${loopModeEdit ? "" : 'disabled title="Switch to Edit mode to open the chord picker"'}>${state.expandedNodeId !== null ? "Close chord picker" : "Open chord picker"}</button>
+                ${state.expandedNodeId !== null ? `<div class="graph-keyboard-choices" role="group" aria-label="Chord groups">
+                  ${visibleFamilyIndices(state).map((index) => `<button type="button" data-graph-family="${index}" data-focus-key="graph-family-${index}" aria-pressed="${state.chordFanVisible && index === state.selectedFamilyIndex}">${escapeHtml(state.catalog.families[index].name)}</button>`).join("") || "<span>No chord groups available for this style.</span>"}
+                </div>
+                ${state.chordFanVisible ? `<div class="graph-keyboard-choices" role="group" aria-label="Chords in ${escapeAttr(family.name)}">
+                  ${family.chords.map((chord, index) => `<button type="button" data-graph-chord="${index}" data-focus-key="graph-chord-${index}" aria-pressed="${selectedNode.customChordEnabled !== true && (selectedNode.chordId ? selectedNode.chordId === chord.id : !chord.id && selectedNode.chordName === chord.full_name)}">${escapeHtml(chord.full_name)}</button>`).join("")}
+                </div>` : ""}` : ""}` : ""}
+                <span class="sr-only" role="status">${status}</span>
+              </div>
+            </details>
             ${state.graphFullView ? `<span class="sr-only" role="status">${status}</span>` : ""}
             <div class="canvas-tools" role="group" aria-label="Graph view controls">
+              <button class="loop-mode-toggle ${loopModeEdit ? "edit" : "audition"}" data-action="loop-mode" data-focus-key="loop-mode" type="button" aria-pressed="${loopModeEdit}" aria-label="${loopModeEdit ? "Edit mode, loop on" : "Play chords mode, loop off"}" title="${loopModeEdit ? "Edit mode · Switch to Play chords" : "Play chords mode · Switch to Edit"}">${graphIcon(loopModeEdit ? "edit" : "audition")}</button>
               <button data-action="recenter" data-focus-key="recenter" type="button" aria-label="Fit loop" title="Fit loop">${graphIcon("fit")}</button>
-              <button data-action="full-view" data-focus-key="full-view" type="button" aria-pressed="${state.graphFullView}" aria-label="${state.graphFullView ? "Exit full view" : "Full view"}" title="${state.graphFullView ? "Exit full view" : "Full view"}">${graphIcon(state.graphFullView ? "collapse" : "expand")}</button>
-              <button data-action="undo" data-focus-key="graph-undo" type="button" aria-label="Undo graph edit" title="Undo graph edit" ${undoGraphHistory.length === 0 ? "disabled" : ""}>${graphIcon("undo")}</button>
-              <button data-action="redo" data-focus-key="graph-redo" type="button" aria-label="Redo graph edit" title="Redo graph edit" ${redoGraphHistory.length === 0 ? "disabled" : ""}>${graphIcon("redo")}</button>
+              <button data-action="full-view" data-focus-key="full-view" type="button" aria-label="${viewActionLabel}" title="${viewActionLabel}">${graphIcon(state.graphLoopOnly ? "collapse" : "expand")}</button>
+              <button data-action="undo" data-focus-key="graph-undo" type="button" aria-label="Undo graph edit" title="Undo graph edit" ${!loopModeEdit || undoGraphHistory.length === 0 ? "disabled" : ""}>${graphIcon("undo")}</button>
+              <button data-action="redo" data-focus-key="graph-redo" type="button" aria-label="Redo graph edit" title="Redo graph edit" ${!loopModeEdit || redoGraphHistory.length === 0 ? "disabled" : ""}>${graphIcon("redo")}</button>
               ${state.graphFullView ? `<button data-action="perform-options" data-focus-key="graph-sound" type="button" aria-label="Sound" title="Sound">${graphIcon("sound")}</button>` : ""}
-              <button data-action="${sequence.length === 0 ? "start-loop" : "add"}" data-focus-key="graph-add" type="button" aria-label="${sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" title="${sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}">${graphIcon("add")}</button>
-              <button data-action="remove" data-focus-key="graph-remove" type="button" aria-label="Remove selected chord" title="Remove selected chord" ${sequence.length === 0 ? "disabled" : ""}>${graphIcon("remove")}</button>
+              ${state.graphLoopOnly ? `<button data-action="perform" data-focus-key="graph-play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>` : ""}
+              <button data-action="${sequence.length === 0 ? "start-loop" : "add"}" data-focus-key="graph-add" type="button" aria-label="${sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" title="${!loopModeEdit ? "Switch to Edit mode to add chords" : sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" ${loopModeEdit ? "" : "disabled"}>${graphIcon("add")}</button>
+              <button data-action="remove" data-focus-key="graph-remove" type="button" aria-label="Remove selected chord" title="${loopModeEdit ? "Remove selected chord" : "Switch to Edit mode to remove chords"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}>${graphIcon("remove")}</button>
             </div>
           </div>
         </section>
@@ -3274,15 +2010,20 @@ function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geom
           </div></div>`).join("")}
           </div>
           <div class="picker-heading">
-            <div class="picker-choice-row"><span>${isAdding ? "First chord of new loop" : !selectedNode ? "Choose your first chord" : "Choose a chord"}</span>${isAdding ? '<button class="picker-cancel" data-action="cancel-add" data-focus-key="cancel-add" type="button">Cancel</button>' : ""}<label class="family-picker"><span class="sr-only">Chord family</span><select data-action="family" data-focus-key="family">${state.catalog.families.map((entry, index) => `<option value="${index}" ${index === state.selectedFamilyIndex ? "selected" : ""}>${escapeHtml(entry.name)}</option>`).join("")}</select></label></div>
+            <div class="picker-choice-row"><span>${isAdding ? "First chord of new loop" : !selectedNode ? "Choose your first chord" : "Choose a chord"}</span>${isAdding ? '<button class="picker-cancel" data-action="cancel-add" data-focus-key="cancel-add" type="button">Cancel</button>' : ""}<label class="family-picker"><span class="sr-only">Chord group</span><select data-action="family" data-focus-key="family" aria-describedby="group-description">${visibleFamilyIndices(state).map((index) => `<option value="${index}" ${index === state.selectedFamilyIndex ? "selected" : ""}>${escapeHtml(state.catalog.families[index].name)}</option>`).join("")}</select></label></div>
+            <p class="picker-description" id="group-description">${escapeHtml(family.description ?? "Choose a chord from this group.")}</p>
           </div>
           <div class="chords-scroll" aria-label="Choose a chord">
-            ${family.chords.map((chord, index) => `<button class="chord-chip ${!isAdding && selectedNode?.customChordEnabled !== true && selectedNode?.chordName === chord.full_name ? "selected" : ""}" data-chord-index="${index}" data-focus-key="chord-${index}" aria-pressed="${!isAdding && selectedNode?.customChordEnabled !== true && selectedNode?.chordName === chord.full_name}" type="button"><strong>${escapeHtml(chord.full_name)}</strong><span>${escapeHtml(chord.numeral ?? "chord")}</span></button>`).join("")}
+            ${family.chords.map((chord, index) => {
+              const selected = !isAdding && selectedNode?.customChordEnabled !== true && !!selectedNode
+                && (selectedNode.chordId ? selectedNode.chordId === chord.id : !chord.id && selectedNode.chordName === chord.full_name);
+              return `<button class="chord-chip ${selected ? "selected" : ""}" data-chord-index="${index}" data-focus-key="chord-${index}" aria-pressed="${selected}" type="button"><strong>${escapeHtml(chord.full_name)}</strong><span>${escapeHtml(chord.numeral ?? "chord")}</span></button>`;
+            }).join("")}
           </div>
           <div class="editor-actions">
             <button data-action="edit-node" data-focus-key="edit-node" type="button" aria-label="Edit selected chord" ${!selectedNode ? "disabled" : ""}>Chord details</button>
             <button data-action="remove" data-focus-key="remove" type="button" ${!selectedNode ? "disabled" : ""}>Remove</button>
-            <details class="loop-actions"><summary>Loop actions</summary><div class="loop-actions-menu"><button data-action="add-initial" data-focus-key="add-initial" type="button" ${!selectedNode ? "disabled" : ""}>Add parallel loop</button><button data-action="clear-workspace" type="button" ${!selectedNode ? "disabled" : ""}>Clear workspace</button></div></details>
+            <details class="loop-actions"><summary>Loop actions</summary><div class="loop-actions-menu"><button data-action="add-initial" data-focus-key="add-initial" type="button" ${!selectedNode ? "disabled" : ""}>Add parallel loop</button><button data-action="share-chord-sheet" type="button" ${!selectedNode ? "disabled" : ""}>Share chord sheet</button><button data-action="clear-workspace" type="button" ${!selectedNode ? "disabled" : ""}>Clear workspace</button></div></details>
           </div>
           </div>
           <section class="chord-notes-section" aria-label="Chord notes">
@@ -3293,12 +2034,13 @@ function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geom
       </main>
       ${buildDebugFooter(state)}
       <footer class="transport" aria-label="Playback controls">
-        <button class="transport-play perform ${performPlaying ? "playing" : "paused"}" data-action="perform" data-focus-key="play" type="button" aria-label="${performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>
-        <div class="transport-copy"><strong>${performPlaying ? "Playing loop" : sequence.length === 0 ? "Add a chord to play" : "Ready to play"}</strong><span>${state.settings.bpm} BPM <span class="transport-separator">·</span> ${state.settings.timeSignature} time</span></div>
+        <button class="transport-play perform ${performPlaying ? "playing" : "paused"}" data-action="perform" data-focus-key="play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>
+        <div class="transport-copy"><strong>${!loopModeEdit ? "Play chords mode" : performPlaying ? "Playing loop" : sequence.length === 0 ? "Add a chord to play" : "Ready to play"}</strong><span>${loopModeEdit ? `${state.settings.bpm} BPM · ${state.settings.timeSignature} time` : "Tap a chord to audition · Turn Edit on to loop"}</span></div>
         ${state.settings.debugFooterEnabled ? "" : '<button class="debug-enable-button" data-debug-action="enable" type="button" aria-label="Enable debug console">Debug</button>'}
         <button class="sound-button" data-action="perform-options" data-focus-key="sound" type="button"><span aria-hidden="true">☷</span> Sound <span class="sound-arrow" aria-hidden="true">↗</span></button>
       </footer>
-      ${buildSettingsPanel(state)}
+      ${buildSettingsPanel(state, storageStatusMarkup())}
+      ${buildAppMenuPanel(state)}
       ${buildPerformPanel(state)}
       ${buildNodeTimingPanel(state)}
       ${buildSavedLoopsPanel(state)}
@@ -3306,8 +2048,10 @@ function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geom
   `;
 }
 
-function graphIcon(icon: "fit" | "expand" | "collapse" | "sound" | "add" | "remove" | "undo" | "redo"): string {
+function graphIcon(icon: "fit" | "expand" | "collapse" | "sound" | "add" | "remove" | "undo" | "redo" | "edit" | "audition"): string {
   const paths = {
+    edit: '<path d="M4 20h4l11-11-4-4L4 16v4zM13 7l4 4"/>',
+    audition: '<path d="M9 18V5l10-2v13M9 8l10-2"/><ellipse cx="6.5" cy="18.5" rx="2.5" ry="1.5"/><ellipse cx="16.5" cy="16.5" rx="2.5" ry="1.5"/>',
     fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><circle cx="12" cy="12" r="3"/>',
     expand: '<path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6"/>',
     collapse: '<path d="M14 4v6h6M20 4l-6 6M10 20v-6H4M4 20l6-6"/>',
@@ -3361,69 +2105,32 @@ function buildDebugFooter(state: AppState): string {
   `;
 }
 
-function buildSettingsPanel(state: AppState): string {
-  const settings = state.settings;
-  const toneOptions = CENTRAL_TONES
-    .map((tone) => `<option value="${escapeAttr(tone)}" ${tone === settings.centralTone ? "selected" : ""}>${escapeHtml(tone)}</option>`)
-    .join("");
-  const progressionChannelOptions = Array.from({ length: 16 }, (_, index) => index + 1)
-    .map((channel) => `<option value="${channel}" ${channel === settings.progressionMidiChannel ? "selected" : ""}>${channel}</option>`)
-    .join("");
-  const drumsChannelOptions = Array.from({ length: 16 }, (_, index) => index + 1)
-    .map((channel) => `<option value="${channel}" ${channel === settings.drumsMidiChannel ? "selected" : ""}>${channel}</option>`)
-    .join("");
-  const bassChannelOptions = Array.from({ length: 16 }, (_, index) => index + 1)
-    .map((channel) => `<option value="${channel}" ${channel === settings.bassMidiChannel ? "selected" : ""}>${channel}</option>`)
-    .join("");
-  const midiPortOptions = settings.midiPorts.length > 0
-    ? settings.midiPorts
-      .map((port) => `<option value="${escapeAttr(port.id)}" ${port.id === settings.midiPortId ? "selected" : ""}>${escapeHtml(port.name)}</option>`)
-      .join("")
-    : `<option value="">No MIDI outputs found</option>`;
-
+function buildAppMenuPanel(state: AppState): string {
+  const activeStyle = CHORD_STYLES.find((style) => style.id === state.activeStyleId);
   return `
-    <div class="settings-modal ${settings.showPanel ? "open" : ""}" aria-hidden="${settings.showPanel ? "false" : "true"}">
-      <button class="settings-backdrop" data-settings-action="close" aria-label="Close settings"></button>
-      <section class="settings-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="Key and MIDI">
-        <header class="settings-header">
-          <h2>Key & MIDI</h2>
-          <button class="settings-close" data-settings-action="close" aria-label="Close settings">×</button>
-        </header>
+    <div class="settings-modal app-menu-modal ${state.settings.showAppMenuPanel ? "open" : ""}" aria-hidden="${state.settings.showAppMenuPanel ? "false" : "true"}">
+      <button class="settings-backdrop" data-app-menu-action="close" aria-label="Close app menu"></button>
+      <section class="settings-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="App menu">
+        <header class="settings-header"><h2>App menu</h2><button class="settings-close" data-app-menu-action="close" aria-label="Close app menu">×</button></header>
         <div class="settings-fields">
-          <p class="panel-intro">Choose your key and send your loop to a MIDI instrument or app.</p>
           <label class="settings-field">
-            <span>Central Tone</span>
-            <select data-setting="central-tone">${toneOptions}</select>
+            <span>Chord style</span>
+            <select data-app-menu-setting="chord-style" data-focus-key="chord-style">
+              ${!activeStyle ? `<option value="${escapeAttr(state.activeStyleId)}" selected>Unavailable: ${escapeHtml(state.activeStyleId)}</option>` : ""}
+              ${CHORD_STYLES.map((style) => `<option value="${escapeAttr(style.id)}" ${style.id === state.activeStyleId ? "selected" : ""}>${escapeHtml(style.name)}</option>`).join("")}
+            </select>
           </label>
-          <label class="settings-field inline">
-            <span>MIDI</span>
-            <input type="checkbox" data-setting="midi-enabled" ${settings.midiEnabled ? "checked" : ""} />
-          </label>
-          <label class="settings-field inline">
-            <span>Always Play Chords</span>
-            <input type="checkbox" data-setting="always-play-chords" ${settings.alwaysPlayChords ? "checked" : ""} />
-          </label>
-          <label class="settings-field inline">
-            <span>Debug Footer</span>
-            <input type="checkbox" data-setting="debug-footer-enabled" ${settings.debugFooterEnabled ? "checked" : ""} />
-          </label>
-          <label class="settings-field">
-            <span>MIDI Port</span>
-            <select data-setting="midi-port" ${settings.midiEnabled ? "" : "disabled"}>${midiPortOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span>Progression MIDI Channel</span>
-            <select data-setting="progression-midi-channel" ${settings.midiEnabled ? "" : "disabled"}>${progressionChannelOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span>Drums / Metronome MIDI Channel</span>
-            <select data-setting="drums-midi-channel" ${settings.midiEnabled ? "" : "disabled"}>${drumsChannelOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span>Bass MIDI Channel</span>
-            <select data-setting="bass-midi-channel" ${settings.midiEnabled ? "" : "disabled"}>${bassChannelOptions}</select>
-          </label>
-          <p class="panel-feedback" data-settings-feedback role="status">${escapeHtml(state.status)}</p>
+          <p class="panel-intro">Chord style changes available choices, not existing progressions, instruments, or effects. ${escapeHtml(styleAvailabilityMessage(state.catalog, state.activeStyleId))}</p>
+          <label class="settings-field inline"><span>Always Play Chords</span><input type="checkbox" data-app-menu-setting="always-play-chords" ${state.settings.alwaysPlayChords ? "checked" : ""} /></label>
+          <label class="settings-field inline"><span>Debug console</span><input type="checkbox" data-app-menu-setting="debug-footer" ${state.settings.debugFooterEnabled ? "checked" : ""} /></label>
+          <details class="app-help"><summary>Help</summary>
+            <h3>Graph</h3><p>Pan and zoom the canvas. In Edit mode, tap nodes or use the controls to copy, remove, and change chords.</p>
+            <h3>Loop / Play chords</h3><p>Edit mode loops the graph. Play chords pauses looping; tap or keyboard-select a node to hear it and see its notes without changing the progression.</p>
+            <h3>Key / tempo</h3><p>Use the Key & tempo pill to transpose and set BPM. Rhythm / timing contains time signature and timing controls.</p>
+            <h3>Keyboard</h3><p>Use [ and ] to move between nodes, C to copy, Delete to remove, arrows to pan, Shift + arrows to move nodes, and F to fit.</p>
+            <h3>MIDI</h3><p>Use the MIDI header button to connect a port and choose channels. If MIDI is unavailable, local audio remains available.</p>
+          </details>
+          <p class="panel-feedback" role="status">${escapeHtml(state.status)}</p>
         </div>
       </section>
     </div>
@@ -3432,17 +2139,8 @@ function buildSettingsPanel(state: AppState): string {
 
 function buildPerformPanel(state: AppState): string {
   const settings = state.settings;
-  const toneOptions = CENTRAL_TONES
-    .map((tone) => `<option value="${escapeAttr(tone)}" ${tone === settings.centralTone ? "selected" : ""}>${escapeHtml(tone)}</option>`)
-    .join("");
   const waveformOptions = WAVEFORMS
     .map((wave) => `<option value="${wave}" ${wave === settings.waveform ? "selected" : ""}>${escapeHtml(wave[0].toUpperCase() + wave.slice(1))}</option>`)
-    .join("");
-  const timeSignatureOptions = TIME_SIGNATURES
-    .map((signature) => `<option value="${signature}" ${signature === settings.timeSignature ? "selected" : ""}>${escapeHtml(signature)}</option>`)
-    .join("");
-  const beatsPerChordOptions = BEATS_PER_CHORD_OPTIONS
-    .map((v) => `<option value="${v}" ${v === settings.beatsPerChord ? "selected" : ""}>${escapeHtml(bpcLabel(v))}</option>`)
     .join("");
   const bassPresetOptions = BASS_PRESET_OPTIONS
     .map((p) => `<option value="${p}" ${p === settings.bassPreset ? "selected" : ""}>${escapeHtml(BASS_PRESET_LABELS[p])}</option>`)
@@ -3454,44 +2152,13 @@ function buildPerformPanel(state: AppState): string {
   return `
     <div class="settings-modal perform-modal ${settings.showPerformPanel ? "open" : ""}" aria-hidden="${settings.showPerformPanel ? "false" : "true"}">
       <button class="settings-backdrop" data-perform-action="close" aria-label="Close perform options"></button>
-      <section class="settings-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="Sound and rhythm">
+      <section class="settings-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="Sound">
         <header class="settings-header">
-          <h2>Sound & rhythm</h2>
+          <h2>Sound</h2>
           <button class="settings-close" data-perform-action="close" aria-label="Close perform options">×</button>
         </header>
         <div class="settings-fields">
-          <label class="settings-field">
-            <span>Central Tone</span>
-            <select data-perform-setting="central-tone">${toneOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span data-live-label="bpm">BPM (${settings.bpm})</span>
-            <input type="range" min="60" max="240" step="1" value="${settings.bpm}" data-perform-setting="bpm" />
-          </label>
-          <label class="settings-field">
-            <span>Time Signature</span>
-            <select data-perform-setting="time-signature">${timeSignatureOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span>Beats Per Chord</span>
-            <select data-perform-setting="beats-per-chord">${beatsPerChordOptions}</select>
-          </label>
-          <label class="settings-field">
-            <span data-live-label="swing">Swing (${settings.swing}%)</span>
-            <input type="range" min="0" max="75" step="1" value="${settings.swing}" data-perform-setting="swing" />
-          </label>
-          <label class="settings-field">
-            <span data-live-label="humanize-amount">Humanize (${settings.humanizeAmount}%)</span>
-            <input type="range" min="0" max="100" step="1" value="${settings.humanizeAmount}" data-perform-setting="humanize-amount" />
-          </label>
-          <label class="settings-field">
-            <span data-live-label="accent-strength">Accent Strength (${settings.accentStrength}%)</span>
-            <input type="range" min="0" max="150" step="1" value="${settings.accentStrength}" data-perform-setting="accent-strength" />
-          </label>
-          <label class="settings-field">
-            <span data-live-label="layer-width">Layer Width (${settings.layerWidth}%)</span>
-            <input type="range" min="0" max="100" step="1" value="${settings.layerWidth}" data-perform-setting="layer-width" />
-          </label>
+          ${storageStatusMarkup()}
           <label class="settings-field">
             <span>Waveform</span>
             <select data-perform-setting="waveform">${waveformOptions}</select>
@@ -3608,6 +2275,7 @@ function buildNodeTimingPanel(state: AppState): string {
           <button class="settings-close" data-node-timing-action="close" aria-label="Close chord details">×</button>
         </header>
         <div class="settings-fields">
+          ${storageStatusMarkup()}
           <label class="settings-field">
             <span>Editing chord</span>
             <select data-node-timing-setting="node-id">${nodeOptions}</select>
@@ -3651,6 +2319,7 @@ function buildNodeTimingPanel(state: AppState): string {
           <details class="advanced-chord" ${customEnabled ? "open" : ""}>
           <summary>Advanced · custom notes & loop start</summary>
           <div class="settings-fields">
+            ${storageStatusMarkup()}
           <div class="settings-field inline node-timing-info">
             <span>Loop starts</span>
             <strong>${escapeHtml(initialNames.join(" · ") || "node")}</strong>
@@ -3718,6 +2387,7 @@ function buildSavedLoopsPanel(state: AppState): string {
           <button class="settings-close" data-saved-loops-action="close" aria-label="Close saved loops">×</button>
         </header>
         <div class="settings-fields">
+          ${storageStatusMarkup()}
           <label class="settings-field">
             <span>Loop Name</span>
             <input type="text" value="${escapeAttr(state.savedLoopDraft)}" placeholder="Type loop name" data-saved-loop-input="name" />
@@ -3798,14 +2468,24 @@ const redoGraphHistory: GraphHistoryEntry[] = [];
 let pendingGraphHistoryEntry: GraphHistoryEntry | null = null;
 let restoringGraphHistory = false;
 let resetGraphHistory = false;
+let loopModeEdit = true;
+let priorEditSelectionId = -1;
+let tonePopoverOpen = false;
+let toneSliderPointerId: number | null = null;
+let toneSliderHistoryRecorded = false;
 
-function graphHistoryEntry(graph: LoopGraph): GraphHistoryEntry {
+function graphHistoryEntry(graph: LoopGraph, settings?: AppSettings): GraphHistoryEntry {
   const offsets: GraphHistoryEntry["nodeOffsets"] = {};
   for (const id of Object.keys(graph.nodes)) {
     const offset = nodeOffsets[Number(id)];
     if (offset) offsets[Number(id)] = { ...offset };
   }
-  return { graph: cloneGraph(graph), nodeOffsets: offsets };
+  return {
+    graph: cloneGraph(graph),
+    nodeOffsets: offsets,
+    centralTone: settings?.centralTone,
+    bpm: settings?.bpm,
+  };
 }
 
 function graphContentSignature(graph: LoopGraph): string {
@@ -3819,7 +2499,7 @@ function restoreGraphHistory(direction: "undo" | "redo"): void {
   if (!entry) return;
 
   const state = store.getState();
-  destination.push({ ...graphHistoryEntry(state.graph), reflowedNodeIds: entry.reflowedNodeIds });
+  destination.push({ ...graphHistoryEntry(state.graph, state.settings), reflowedNodeIds: entry.reflowedNodeIds });
   if (graphSequence(entry.graph).length === 0) stopPerformLoop();
   trimNodeOffsets(entry.graph);
   for (const [id, offset] of Object.entries(entry.nodeOffsets)) {
@@ -3829,12 +2509,21 @@ function restoreGraphHistory(direction: "undo" | "redo"): void {
     }
   }
   const selectedNode = entry.graph.nodes[entry.graph.selectedNodeId];
-  const match = selectedNode ? findChordInCatalog(state.catalog, selectedNode.chordName) : null;
   saveGraph(entry.graph);
+  const centralTone = entry.centralTone ? normalizeCentralTone(entry.centralTone) : state.settings.centralTone;
+  const bpm = entry.bpm === undefined ? state.settings.bpm : clamp(entry.bpm, 40, 240);
+  const catalog = centralTone === state.settings.centralTone
+    ? state.catalog
+    : transposeCatalogForCentralTone(CATALOG_TEMPLATE, centralTone);
+  const settings = { ...state.settings, centralTone, bpm };
+  const match = findPickerChord({ ...state, graph: entry.graph, catalog, settings }, selectedNode);
+  saveSettings(settings);
   restoringGraphHistory = true;
   try {
     store.setState({
+      catalog,
       graph: entry.graph,
+      settings,
       chordPickerMode: "change",
       expandedNodeId: null,
       selectedFamilyIndex: match?.familyIndex ?? state.selectedFamilyIndex,
@@ -3872,10 +2561,9 @@ function stepForceSimulation(layout: StageLayout): number {
   const linkDist = Math.max(100, layout.centerRadius / sceneZoom * 2.8);
   const sequence = graphSequence(store.getState().graph);
   const radii: Record<number, number> = {};
-  const selectedId = store.getState().graph.selectedNodeId;
   for (const node of sequence) {
     if (!nodeOffsets[node.id]) nodeOffsets[node.id] = { x: (Math.random() - 0.5) * 60, y: (Math.random() - 0.5) * 60 };
-    radii[node.id] = Math.max(28, layout.centerRadius / sceneZoom * (node.id === selectedId ? 0.95 : 0.8))
+    radii[node.id] = Math.max(28, layout.centerRadius / sceneZoom * 0.8)
       + NODE_FLOAT_PIXELS * 2 / sceneZoom;
   }
   return stepGraphForces(sequence, nodeOffsets, nodeVelocities, linkDist, radii, forcePinnedNodeId);
@@ -3975,132 +2663,6 @@ function metronomeAudioContext(): AudioContext | null {
   return context;
 }
 
-function playMetronomeClick(context: AudioContext, accented: boolean): void {
-  const now = context.currentTime;
-  const oscillator = context.createOscillator();
-  const gain = context.createGain();
-  oscillator.frequency.setValueAtTime(accented ? 1320 : 880, now);
-  gain.gain.setValueAtTime(accented ? 0.16 : 0.1, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-  oscillator.connect(gain);
-  gain.connect(context.destination);
-  oscillator.start(now);
-  oscillator.stop(now + 0.05);
-  oscillator.onended = () => {
-    oscillator.disconnect();
-    gain.disconnect();
-  };
-}
-
-let drumNoiseBuffer: AudioBuffer | null = null;
-
-function playDrumNoise(context: AudioContext, frequency: number, duration: number, volume: number): void {
-  if (!drumNoiseBuffer || drumNoiseBuffer.sampleRate !== context.sampleRate) {
-    drumNoiseBuffer = context.createBuffer(1, Math.ceil(context.sampleRate * 0.2), context.sampleRate);
-    const data = drumNoiseBuffer.getChannelData(0);
-    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-  }
-  const now = context.currentTime;
-  const noise = context.createBufferSource();
-  const filter = context.createBiquadFilter();
-  const gain = context.createGain();
-  noise.buffer = drumNoiseBuffer;
-  filter.type = "highpass";
-  filter.frequency.setValueAtTime(frequency, now);
-  gain.gain.setValueAtTime(volume, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-  noise.connect(filter);
-  filter.connect(gain);
-  gain.connect(context.destination);
-  noise.start(now);
-  noise.stop(now + duration);
-  noise.onended = () => {
-    noise.disconnect();
-    filter.disconnect();
-    gain.disconnect();
-  };
-}
-
-function playDrumKick(context: AudioContext): void {
-  const now = context.currentTime;
-  const oscillator = context.createOscillator();
-  const gain = context.createGain();
-  oscillator.frequency.setValueAtTime(150, now);
-  oscillator.frequency.exponentialRampToValueAtTime(45, now + 0.12);
-  gain.gain.setValueAtTime(0.32, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-  oscillator.connect(gain);
-  gain.connect(context.destination);
-  oscillator.start(now);
-  oscillator.stop(now + 0.18);
-  oscillator.onended = () => {
-    oscillator.disconnect();
-    gain.disconnect();
-  };
-}
-
-function playDrumTone(context: AudioContext, frequency: number, endFrequency: number, duration: number, volume: number): void {
-  const now = context.currentTime;
-  const oscillator = context.createOscillator();
-  const gain = context.createGain();
-  oscillator.type = "triangle";
-  oscillator.frequency.setValueAtTime(frequency, now);
-  oscillator.frequency.exponentialRampToValueAtTime(endFrequency, now + duration);
-  gain.gain.setValueAtTime(volume, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-  oscillator.connect(gain);
-  gain.connect(context.destination);
-  oscillator.start(now);
-  oscillator.stop(now + duration);
-  oscillator.onended = () => {
-    oscillator.disconnect();
-    gain.disconnect();
-  };
-}
-
-function playMetronomeDrums(
-  context: AudioContext,
-  pattern: Exclude<MetronomeSoundOption, "click">,
-  signature: TimeSignatureOption,
-  position: number,
-  playHat: boolean,
-): void {
-  if (pattern === "half-time") {
-    if (position === 0) playDrumKick(context);
-    if (position === (signature === "6/8" ? 3 : 4)) playDrumNoise(context, 1000, 0.14, 0.20);
-    if (playHat) playDrumNoise(context, 7000, position === 0 ? 0.12 : 0.035, 0.055);
-    return;
-  }
-  if (pattern === "funk") {
-    const kickPositions = signature === "4/4" ? [0, 3, 4] : signature === "3/4" ? [0, 3] : [0, 4];
-    const snarePositions = signature === "4/4" ? [2, 6] : [signature === "3/4" ? 4 : 3];
-    if (kickPositions.includes(position)) playDrumKick(context);
-    if (snarePositions.includes(position)) {
-      playDrumNoise(context, 1000, 0.14, 0.17);
-      playDrumNoise(context, 2200, 0.09, 0.12);
-    }
-    if (playHat) playDrumNoise(context, 7000, 0.035, 0.055);
-    return;
-  }
-  if (pattern === "latin") {
-    const rimPositions = signature === "4/4" ? [2, 5, 7] : [2, 5];
-    if (position === 0) playDrumKick(context);
-    if (position === (signature === "4/4" ? 4 : 3)) playDrumTone(context, 230, 115, 0.16, 0.20);
-    if (rimPositions.includes(position)) playDrumTone(context, 1800, 1200, 0.035, 0.10);
-    if (playHat) playDrumNoise(context, 7000, 0.035, 0.055);
-    return;
-  }
-  const kick = pattern === "four-on-floor"
-    ? position % 2 === 0
-    : position === 0 || (signature === "4/4" && position === 4);
-  const snare = signature === "6/8"
-    ? position === 3
-    : signature === "3/4" ? position === 4 : position === 2 || position === 6;
-  if (kick) playDrumKick(context);
-  if (snare) playDrumNoise(context, 1000, 0.14, 0.20);
-  if (playHat) playDrumNoise(context, 7000, 0.035, 0.055);
-}
-
 function metronomeStep(): void {
   if (!performPlaying) return;
   const state = store.getState();
@@ -4139,6 +2701,9 @@ function updatePlayingSteps(): void {
   const playingIds = new Set(Object.values(performTracks).map((track) => track.cursorNodeId));
   root.querySelectorAll<HTMLButtonElement>(".step-chip").forEach((button) => {
     button.classList.toggle("is-playing", playingIds.has(Number(button.dataset.nodeId)));
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-graph-node]").forEach((button) => {
+    button.setAttribute("aria-label", `${button.dataset.nodeName ?? ""}${playingIds.has(Number(button.dataset.graphNode)) ? ", playing" : ""}`);
   });
   updateChordNotes();
   requestSceneFrame();
@@ -4245,7 +2810,7 @@ function syncSelectionToNode(
   const nodeWaveform = effectiveWaveformForNode(state, node);
   const nodeEffects = effectiveEffectsForNode(state, node);
   const customPlayback = resolveNodeCustomPlaybackData(state, node);
-  const match = customPlayback ? null : findChordInCatalog(state.catalog, node.chordName);
+  const match = customPlayback ? null : findChordInCatalog(state.catalog, node.chordName, node.chordId);
   const updatedGraph = updateSelection
     ? {
       ...state.graph,
@@ -4294,7 +2859,7 @@ function syncSelectionToNode(
 
   if (updateSelection) {
     saveGraph(updatedGraph);
-    const keepCatalogSelection = performPlaying;
+    const keepCatalogSelection = performPlaying || !match || state.catalog.families[match.familyIndex].styleId !== state.activeStyleId;
     store.setState({
       ...state,
       graph: updatedGraph,
@@ -4364,7 +2929,7 @@ function performStep(track: PerformTrackState): void {
     const bassPreset = node ? effectiveBassPresetForNode(state, node) : "off";
     const catalog = state.catalog;
     const customPlayback = node ? resolveNodeCustomPlaybackData(state, node) : null;
-    const match = node && !customPlayback ? findChordInCatalog(catalog, node.chordName) : null;
+    const match = node && !customPlayback ? findChordInCatalog(catalog, node.chordName, node.chordId) : null;
     const chordEntry = match ? catalog.families[match.familyIndex]?.chords[match.chordIndex] : null;
     if (!nodeMuted && chordEntry) {
       const bassNotes = computeBassNotes(chordEntry, bassPreset, 0, stepsPerChord);
@@ -4392,7 +2957,7 @@ function performStep(track: PerformTrackState): void {
     const nodeMuted = node?.muted === true;
     const bassPreset = node ? effectiveBassPresetForNode(state, node) : "off";
     const customPlayback = node ? resolveNodeCustomPlaybackData(state, node) : null;
-    const match = node && !customPlayback ? findChordInCatalog(state.catalog, node.chordName) : null;
+    const match = node && !customPlayback ? findChordInCatalog(state.catalog, node.chordName, node.chordId) : null;
     const chordEntry = match ? state.catalog.families[match.familyIndex]?.chords[match.chordIndex] : null;
     if (!nodeMuted && chordEntry) {
       const bassNotes = computeBassNotes(chordEntry, bassPreset, beatWithinChord, stepsPerChord);
@@ -4433,12 +2998,30 @@ function startPerformLoop(options?: { resetCursor?: boolean }): void {
   if (headIds.length === 0) {
     return;
   }
+  if (!prepareAudioContext()) return;
+  platformStatuses.lifecycle = "";
   performPlaying = true;
   headIds.forEach((headId, headIndex) => {
     startPerformTrack(headId, headIndex, resetCursor ? null : (previousTracks[headId]?.cursorNodeId ?? null));
   });
   metronomeEighth = 0;
   metronomeStep();
+}
+
+function togglePerformPlayback(): void {
+  if (!loopModeEdit) return;
+  const state = store.getState();
+  if (performPlaying) {
+    stopPerformLoop();
+    store.setState({ status: "Loop paused" });
+    return;
+  }
+  if (graphHeadIds(state.graph).length === 0) return;
+  const metronomeWasEnabled = state.settings.metronomeEnabled;
+  startPerformLoop({ resetCursor: true });
+  if (performPlaying && (!metronomeWasEnabled || store.getState().settings.metronomeEnabled)) {
+    store.setState({ status: "Playing loop" });
+  }
 }
 
 function startPerformTrack(headId: number, pulseColorIndex: number, cursorNodeId: number | null = null): void {
@@ -4478,7 +3061,7 @@ function buildGraphNodeViews(state: AppState, layout: StageLayout): GraphNodeVie
   sequence.forEach((node) => {
     const offset = nodeOffsets[node.id] ?? { x: 0, y: 0 };
     const isSelected = node.id === selectedId;
-    const radius = Math.max(28 * sceneZoom, layout.centerRadius * (isSelected ? 0.95 : 0.8));
+    const radius = Math.max(28 * sceneZoom, layout.centerRadius * 0.8);
     const phase = node.id * 2.4;
     const floatX = reducedMotion.matches ? 0 : NODE_FLOAT_PIXELS * Math.sin(sceneFrameTime / 1600 + phase);
     const floatY = reducedMotion.matches ? 0 : NODE_FLOAT_PIXELS * Math.sin(sceneFrameTime / 2100 + phase);
@@ -4644,7 +3227,7 @@ function buildHitZones(layout: StageLayout, geometry: SceneGeometry, state: AppS
     zones.push({ kind: "remove", nodeId: view.nodeId, cx: controls.remove.x, cy: controls.remove.y, radius: controls.remove.radius });
   });
   const selected = views.find((view) => view.isSelected);
-  if (selected) {
+  if (selected && loopModeEdit) {
     geometry.familySegments.forEach((segment, index) => zones.push({
       kind: "family",
       index: geometry.familyIndices[index],
@@ -4829,14 +3412,15 @@ function drawFallback2d(
     const isHead = initialNodeIds.has(view.nodeId);
     ctx.beginPath();
     ctx.arc(view.x, view.y, view.radius, 0, Math.PI * 2);
-    ctx.fillStyle = view.isSelected ? "#254558" : "#1c303f";
+    ctx.fillStyle = "#1c303f";
     ctx.fill();
-    ctx.strokeStyle = view.isSelected ? "#9bd6ff" : "#a8c4d2";
-    ctx.lineWidth = view.isSelected ? 3 : 2;
+    ctx.strokeStyle = "#a8c4d2";
+    ctx.lineWidth = 2;
     ctx.stroke();
     if (view.isSelected) {
       ctx.beginPath();
       ctx.arc(view.x, view.y, view.radius + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = "#9bd6ff";
       ctx.lineWidth = 2;
       ctx.stroke();
     }
@@ -4854,22 +3438,24 @@ function drawFallback2d(
 
     const centerFontPx = Math.max(16, Math.min(28, view.radius * 0.7));
     ctx.fillStyle = "#f5f7f5";
-    ctx.font = `700 ${centerFontPx}px 'Cormorant Garamond', serif`;
+    ctx.font = `700 ${centerFontPx}px Georgia, 'Times New Roman', serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(view.displayChordLabel, view.x, view.y - view.radius * 0.18, view.radius * 1.6);
     if (isHead) {
       ctx.fillStyle = "#ffce8a";
-      ctx.font = `600 ${Math.max(6, Math.min(9, view.radius * 0.25))}px 'Space Grotesk', sans-serif`;
+      ctx.font = `600 ${Math.max(6, Math.min(9, view.radius * 0.25))}px system-ui, sans-serif`;
       ctx.fillText("START", view.x, view.y - view.radius * 0.62);
     }
+    ctx.save();
+    if (!loopModeEdit) ctx.globalAlpha = 0.55;
     const controls = nodeControls(view);
     for (const [kind, control] of Object.entries(controls)) {
       ctx.beginPath();
       ctx.arc(control.x, control.y, control.radius, 0, Math.PI * 2);
-      ctx.fillStyle = kind === "add" ? "#17425b" : "#513640";
+      ctx.fillStyle = !loopModeEdit ? "#26343d" : kind === "add" ? "#17425b" : "#513640";
       ctx.fill();
-      ctx.strokeStyle = kind === "add" ? "#9bd6ff" : "#ffc0b5";
+      ctx.strokeStyle = !loopModeEdit ? "#a3afb7" : kind === "add" ? "#9bd6ff" : "#ffc0b5";
       ctx.lineWidth = 1.3;
       ctx.stroke();
       const size = control.radius * 0.43;
@@ -4888,6 +3474,7 @@ function drawFallback2d(
       ctx.lineWidth = Math.max(1.2, control.radius * 0.16);
       ctx.stroke();
     }
+    ctx.restore();
     };
     nodeViews.forEach(drawNode);
 
@@ -4930,7 +3517,7 @@ function drawFallback2d(
         const rotation = angle + Math.PI / 2;
         ctx.rotate(rotation + (Math.sin(angle) > 0 ? Math.PI : 0));
         ctx.fillStyle = "#f5f7f5";
-        ctx.font = "600 12px 'Space Grotesk', sans-serif";
+        ctx.font = "600 12px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(labels[index], 0, 0, arcWidth);
@@ -4939,10 +3526,10 @@ function drawFallback2d(
     };
     const selectedNode = state.graph.nodes[selectedView.nodeId];
     const currentChord = selectedNode && selectedNode.customChordEnabled !== true
-      ? findChordInCatalog(state.catalog, selectedNode.chordName)
+      ? findChordInCatalog(state.catalog, selectedNode.chordName, selectedNode.chordId)
       : null;
     const currentChordInFamily = selectedNode && selectedNode.customChordEnabled !== true
-      ? findChordInCatalog({ families: [getSelectedChordFamily(state)] }, selectedNode.chordName)
+      ? findChordInCatalog({ families: [getSelectedChordFamily(state)] }, selectedNode.chordName, selectedNode.chordId)
       : null;
     drawSegments(
       geometry.familySegments,
@@ -4996,14 +3583,149 @@ const FORCE_CANVAS_RENDERER = true;
 type Viewport = { x: number; y: number; zoom: number };
 let viewportAnimation: { from: Viewport; to: Viewport; startMs: number } | null = null;
 let modalTriggerKey: string | null = null;
+let graphKeyboardOpen = false;
 
-function selectGraphNode(nodeId: number, expandIfSelected = false): void {
+type ModalHistoryEntry = {
+  kind: "settings" | "app" | "sound" | "loops" | "node" | "sheet";
+  trigger: string | null;
+  nodeId?: number;
+};
+
+const MODAL_HISTORY_KEY = "__sonicSaucepanModal";
+const modalHistorySession = `${Date.now()}-${Math.random()}`;
+let applyingModalHistory = false;
+let modalHistoryClosePending = false;
+
+function currentModalHistoryEntry(): ModalHistoryEntry | null {
+  const marker = window.history.state?.[MODAL_HISTORY_KEY];
+  return marker?.session === modalHistorySession ? marker.entry : null;
+}
+
+function replaceModalHistoryEntry(entry: ModalHistoryEntry | null): void {
+  const state = { ...window.history.state };
+  if (entry) state[MODAL_HISTORY_KEY] = { session: modalHistorySession, entry };
+  else delete state[MODAL_HISTORY_KEY];
+  window.history.replaceState(state, "");
+}
+
+function pushModalHistoryEntry(entry: ModalHistoryEntry): void {
+  if (applyingModalHistory || modalHistoryClosePending) return;
+  window.history.pushState({
+    ...window.history.state,
+    [MODAL_HISTORY_KEY]: { session: modalHistorySession, entry },
+  }, "");
+}
+
+function closeModalHistoryEntry(kind: ModalHistoryEntry["kind"]): void {
+  if (applyingModalHistory || modalHistoryClosePending || currentModalHistoryEntry()?.kind !== kind) return;
+  modalHistoryClosePending = true;
+  window.history.back();
+}
+
+function appModalHistoryEntry(state: AppState): ModalHistoryEntry | null {
+  if (state.settings.showPanel) return { kind: "settings", trigger: modalTriggerKey };
+  if (state.settings.showAppMenuPanel) return { kind: "app", trigger: modalTriggerKey };
+  if (state.settings.showPerformPanel) return { kind: "sound", trigger: modalTriggerKey };
+  if (state.settings.showSavedLoopsPanel) return { kind: "loops", trigger: modalTriggerKey };
+  if (state.settings.showNodeTimingPanel && state.nodeTimingModalNodeId !== null) {
+    return { kind: "node", trigger: modalTriggerKey, nodeId: state.nodeTimingModalNodeId };
+  }
+  return null;
+}
+
+function closeAppModal(entry: ModalHistoryEntry): void {
+  if (entry.kind === "settings") updateSettings({ showPanel: false }, "Settings closed");
+  else if (entry.kind === "app") updateSettings({ showAppMenuPanel: false }, "App menu closed");
+  else if (entry.kind === "sound") updateSettings({ showPerformPanel: false }, "Perform options closed");
+  else if (entry.kind === "loops") updateSettings({ showSavedLoopsPanel: false }, "Saved loops closed");
+  else if (entry.kind === "node") closeNodeTimingPanel();
+  else {
+    const dialog = document.querySelector<HTMLDialogElement>("dialog.chord-sheet-dialog[open]");
+    if (dialog) {
+      dialog.setAttribute("data-history-closing", "");
+      dialog.close();
+    }
+  }
+}
+
+function restoreModalHistoryEntry(entry: ModalHistoryEntry): boolean {
+  modalTriggerKey = entry.trigger;
+  if (entry.kind === "settings") {
+    updateSettings({ showPanel: true }, "MIDI panel opened");
+    if (store.getState().settings.midiEnabled) void refreshMidiPorts();
+  } else if (entry.kind === "app") {
+    updateSettings({ showAppMenuPanel: true }, "App menu opened");
+  } else if (entry.kind === "sound") {
+    updateSettings({ showPerformPanel: true }, "Sound opened");
+  } else if (entry.kind === "loops") {
+    openSavedLoopsPanel(entry.trigger);
+  } else if (entry.kind === "node") {
+    if (entry.nodeId === undefined || !store.getState().graph.nodes[entry.nodeId]) return false;
+    openNodeTimingPanel(entry.nodeId);
+  } else {
+    if (!progressionGroups(store.getState().graph).length) return false;
+    openChordSheet(store.getState());
+  }
+  return true;
+}
+
+// A reload starts with closed dialogs, so discard and leave its modal entry.
+if (window.history.state?.[MODAL_HISTORY_KEY]) {
+  replaceModalHistoryEntry(null);
+  modalHistoryClosePending = true;
+  window.history.back();
+}
+
+window.addEventListener("popstate", () => {
+  const target = currentModalHistoryEntry();
+  const current = appModalHistoryEntry(store.getState())
+    ?? (document.querySelector("dialog.chord-sheet-dialog[open]") ? { kind: "sheet" as const, trigger: null } : null);
+  if (modalHistoryClosePending) {
+    modalHistoryClosePending = false;
+    if (current) {
+      pushModalHistoryEntry(current);
+      return;
+    }
+  }
+  applyingModalHistory = true;
+  try {
+    if (current) closeAppModal(current);
+    if (target && !restoreModalHistoryEntry(target)) replaceModalHistoryEntry(null);
+  } finally {
+    applyingModalHistory = false;
+  }
+});
+
+function selectGraphNode(nodeId: number, expandIfSelected = false, fromEditor = false): void {
   const state = store.getState();
   const node = state.graph.nodes[nodeId];
   if (!node) return;
+  if (!loopModeEdit && !fromEditor) {
+    const label = effectiveNodeChordLabel(state, node);
+    const notesAvailable = diagramNotes(state, node).notes.length > 0;
+    const status = node.muted ? `${label} is muted.` : !notesAvailable ? `${label} is unavailable or unplayable.` : `Playing ${label}`;
+    if (!node.muted && notesAvailable) {
+      syncSelectionToNode(nodeId, `Audition ${label}`, {
+        updateSelection: false,
+        sustainMs: 1100,
+        velocity: 1,
+        humanize: false,
+      });
+    }
+    const match = findPickerChord(state, node);
+    store.setState({
+      graph: { ...state.graph, selectedNodeId: nodeId },
+      selectedFamilyIndex: match?.familyIndex ?? state.selectedFamilyIndex,
+      selectedChordIndex: match?.chordIndex ?? state.selectedChordIndex,
+      expandedNodeId: null,
+      chordFanVisible: false,
+      status,
+    });
+    return;
+  }
   const expand = expandIfSelected && nodeId === state.graph.selectedNodeId && state.expandedNodeId !== nodeId;
   const graph = { ...state.graph, selectedNodeId: nodeId };
-  const match = findChordInCatalog(state.catalog, node.chordName);
+  const match = findPickerChord(state, node);
   saveGraph(graph);
   store.setState({
     graph,
@@ -5032,6 +3754,7 @@ function selectGraphNode(nodeId: number, expandIfSelected = false): void {
 function selectFamily(index: number): void {
   const state = store.getState();
   const next = wrapIndex(index, state.catalog.families.length);
+  if (state.catalog.families[next]?.styleId !== state.activeStyleId) return;
   store.setState({
     selectedFamilyIndex: next,
     selectedChordIndex: 0,
@@ -5040,12 +3763,28 @@ function selectFamily(index: number): void {
   });
 }
 
+function selectStyle(styleId: string): void {
+  const state = store.getState();
+  const index = state.catalog.families.findIndex((family) => family.styleId === styleId);
+  if (index < 0) {
+    store.setState({ status: "That chord style is unavailable." });
+    return;
+  }
+  store.setState({
+    activeStyleId: styleId,
+    selectedFamilyIndex: index,
+    selectedChordIndex: 0,
+    chordFanVisible: true,
+    status: `Browsing ${CHORD_STYLES.find((style) => style.id === styleId)?.name ?? styleId} chords`,
+  });
+}
+
 function cancelAdd(): void {
   store.setState({ chordPickerMode: "change", status: "Addition cancelled. Your loop is unchanged." });
   root.querySelector<HTMLElement>("[data-focus-key='graph-add']")?.focus({ preventScroll: true });
 }
 
-function selectChord(index: number): void {
+function selectChord(index: number, fromEditor = false): void {
   const state = store.getState();
   const family = getSelectedChordFamily(state);
   const next = wrapIndex(index, family.chords.length);
@@ -5053,7 +3792,7 @@ function selectChord(index: number): void {
   if (!chosen) return;
 
   if (!selectedGraphNode(state) || state.chordPickerMode === "add-layer") {
-    addInitialNode(chosen.full_name);
+    addInitialNode(chosen, fromEditor);
     if (state.settings.alwaysPlayChords || !performPlaying) playChordPreview(chosen, { velocity: 1, humanize: false });
     root.querySelector<HTMLElement>(".step-chip.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return;
@@ -5066,7 +3805,7 @@ function selectChord(index: number): void {
   }
 
   const updatedGraph = chosen?.full_name
-    ? withSelectedNodeChord(state.graph, chosen.full_name)
+    ? withSelectedNodeChord(state.graph, chosen)
     : state.graph;
 
   saveGraph(updatedGraph);
@@ -5082,6 +3821,10 @@ function selectChord(index: number): void {
 }
 
 function addNode(nodeId = store.getState().graph.selectedNodeId): void {
+  if (!loopModeEdit) {
+    store.setState({ status: "Turn Edit on to add or remove chords." });
+    return;
+  }
   const state = store.getState();
   const sourceNode = state.graph.nodes[nodeId];
   if (!sourceNode) {
@@ -5112,7 +3855,7 @@ function addNode(nodeId = store.getState().graph.selectedNodeId): void {
   trimNodeOffsets(graph);
   saveGraph(graph);
   const nextCount = graphSequence(graph).length;
-  const match = findChordInCatalog(state.catalog, sourceChordName);
+  const match = findPickerChord(state, sourceNode);
   store.setState({
     graph,
     chordPickerMode: "change",
@@ -5131,22 +3874,29 @@ function addNode(nodeId = store.getState().graph.selectedNodeId): void {
   }
 }
 
-function addInitialNode(chosenChordName?: string): void {
+function addInitialNode(chosenChord?: ChordEntry, fromEditor = false): void {
+  if (!loopModeEdit && !fromEditor) return;
   const state = store.getState();
   const isFirst = graphSequence(state.graph).length === 0;
   const sourceNode = state.graph.nodes[state.graph.selectedNodeId];
-  const chordName = chosenChordName ?? sourceNode?.chordName ?? getSelectedChord(state).full_name;
+  if (!chosenChord && !sourceNode && !getSelectedChordFamily(state).chords.length) {
+    store.setState({ status: styleAvailabilityMessage(state.catalog, state.activeStyleId) });
+    return;
+  }
+  const chordName = chosenChord?.full_name ?? sourceNode?.chordName ?? getSelectedChord(state).full_name;
+  const chordId = chosenChord ? chosenChord.id : sourceNode?.chordId ?? getSelectedChord(state).id;
   const nodeId = state.graph.nextNodeId;
   const nextNode: GraphNode = {
     id: nodeId,
     type: "chord-selection",
     chordName,
+    chordId,
     beatsPerChordOverride: sourceNode?.beatsPerChordOverride ?? null,
     muted: sourceNode?.muted === true,
     waveformOverride: sourceNode?.waveformOverride ?? null,
     effectsOverride: sourceNode?.effectsOverride ?? null,
     bassPresetOverride: sourceNode?.bassPresetOverride ?? null,
-    customChordEnabled: !chosenChordName && sourceNode?.customChordEnabled === true,
+    customChordEnabled: !chosenChord && sourceNode?.customChordEnabled === true,
     customChordInputKind: sourceNode?.customChordInputKind === "midi" ? "midi" : "tones",
     customChordRawInput: sourceNode?.customChordRawInput ?? "",
     customChordTransposeWithCentralTone: sourceNode?.customChordTransposeWithCentralTone === true,
@@ -5173,13 +3923,14 @@ function addInitialNode(chosenChordName?: string): void {
 
   saveGraph(graph);
 
+  const match = findPickerChord(state, nextNode);
   store.setState({
     ...state,
     graph,
     chordPickerMode: "change",
     expandedNodeId: null,
-    selectedFamilyIndex: findChordInCatalog(state.catalog, chordName)?.familyIndex ?? state.selectedFamilyIndex,
-    selectedChordIndex: findChordInCatalog(state.catalog, chordName)?.chordIndex ?? state.selectedChordIndex,
+    selectedFamilyIndex: match?.familyIndex ?? state.selectedFamilyIndex,
+    selectedChordIndex: match?.chordIndex ?? state.selectedChordIndex,
     chordFanVisible: true,
     status: isFirst ? `Started loop with ${chordName}.` : `Parallel loop added with ${chordName}.`,
   });
@@ -5193,7 +3944,11 @@ function addInitialNode(chosenChordName?: string): void {
   }
 }
 
-function removeNode(nodeId = store.getState().graph.selectedNodeId): void {
+function removeNode(nodeId = store.getState().graph.selectedNodeId, fromEditor = false): void {
+  if (!loopModeEdit && !fromEditor) {
+    store.setState({ status: "Turn Edit on to add or remove chords." });
+    return;
+  }
   const state = store.getState();
   const nodeCount = graphSequence(state.graph).length;
   if (nodeCount === 0) return;
@@ -5214,7 +3969,7 @@ function removeNode(nodeId = store.getState().graph.selectedNodeId): void {
   saveGraph(graph);
   const nextCount = graphSequence(graph).length;
   const selectedNode = graph.nodes[graph.selectedNodeId];
-  const match = selectedNode ? findChordInCatalog(state.catalog, selectedNode.chordName) : null;
+  const match = findPickerChord(state, selectedNode);
   store.setState({
     graph,
     chordPickerMode: "change",
@@ -5233,7 +3988,7 @@ function cycleSelectedNode(): void {
   const graph = nextSelected(state.graph);
   const selectedNode = graph.nodes[graph.selectedNodeId];
   const selectedChord = selectedNode?.chordName ?? "";
-  const match = findChordInCatalog(state.catalog, selectedChord);
+  const match = findPickerChord(state, selectedNode);
   trimNodeOffsets(graph);
   saveGraph(graph);
   store.setState({
@@ -5307,6 +4062,7 @@ function buildSavedLoopRecord(state: AppState, id: string, name: string): SavedL
   return {
     id,
     name,
+    activeStyleId: state.activeStyleId,
     graph: normalizeGraphHeads(cloneGraph(state.graph)),
     selectedFamilyIndex: state.selectedFamilyIndex,
     selectedChordIndex: state.selectedChordIndex,
@@ -5372,7 +4128,7 @@ function saveCurrentLoopState(): boolean {
   const savedLoops = [nextRecord, ...state.savedLoops.filter((loop) => loop.id !== id)];
   const pageCount = Math.max(1, Math.ceil(savedLoops.length / SAVED_LOOPS_PAGE_SIZE));
 
-  saveSavedLoops(savedLoops);
+  if (!saveSavedLoops(savedLoops)) return false;
   store.setState({
     ...state,
     savedLoops,
@@ -5399,7 +4155,7 @@ function loadSavedLoopState(loopId: string): void {
   if (shouldPromptToSaveCurrent(state)) {
     const shouldSave = window.confirm("Save current state before loading this loop?");
     if (shouldSave) {
-      saveCurrentLoopState();
+      if (!saveCurrentLoopState()) return;
     }
   }
 
@@ -5416,12 +4172,14 @@ function loadSavedLoopState(loopId: string): void {
     drumsMidiChannel: clamp(Number(loop.settings.drumsMidiChannel) || 10, 1, 16),
     bassMidiChannel: clamp(Number(loop.settings.bassMidiChannel) || 2, 1, 16),
     showPanel: false,
+    showAppMenuPanel: false,
     showPerformPanel: false,
     showSavedLoopsPanel: false,
     midiPorts: state.settings.midiPorts,
   };
   const catalog = transposeCatalogForCentralTone(CATALOG_TEMPLATE, settings.centralTone);
-  const graph = sanitizeLoopGraph(cloneGraph(loop.graph)) ?? createInitialGraph(initialChordName(catalog));
+  const graph = identifyLegacyChords(sanitizeLoopGraph(cloneGraph(loop.graph)) ?? createInitialGraph(initialChordName(catalog)), catalog);
+  const activeStyleId = loop.activeStyleId ?? "original";
   for (const key of Object.keys(nodeOffsets)) {
     delete nodeOffsets[Number(key)];
   }
@@ -5444,18 +4202,14 @@ function loadSavedLoopState(loopId: string): void {
     y: Number(loop.scenePan?.y) || 0,
   };
 
-  const selectedFamilyIndex = clamp(loop.selectedFamilyIndex, 0, Math.max(0, catalog.families.length - 1));
-  const selectedChordIndex = clamp(
-    loop.selectedChordIndex,
-    0,
-    Math.max(0, (catalog.families[selectedFamilyIndex]?.chords.length ?? 1) - 1),
-  );
+  const { selectedFamilyIndex, selectedChordIndex } = styleSelection(catalog, activeStyleId, loop.selectedFamilyIndex, loop.selectedChordIndex);
 
   saveSettings(settings);
   saveGraph(graph);
   const nextState: AppState = {
     ...state,
     catalog,
+    activeStyleId,
     graph,
     chordPickerMode: "change",
     expandedNodeId: null,
@@ -5470,7 +4224,7 @@ function loadSavedLoopState(loopId: string): void {
       0,
       Math.max(0, Math.ceil(state.savedLoops.length / SAVED_LOOPS_PAGE_SIZE) - 1),
     ),
-    status: `Loaded loop ${loop.name}`,
+    status: styleAvailabilityMessage(catalog, activeStyleId) || `Loaded loop ${loop.name}`,
   };
   resetGraphHistory = true;
   store.setState(nextState);
@@ -5512,6 +4266,104 @@ function bindCornerControls(shell: HTMLElement): void {
     });
   });
   updateChordNotes();
+  shell.querySelector<HTMLButtonElement>("button[data-action='app-menu']")?.addEventListener("click", () => {
+    modalTriggerKey = "app-menu";
+    updateSettings({ showAppMenuPanel: true }, "App menu opened");
+  });
+  shell.querySelector<HTMLButtonElement>("button[data-action='tone-popover']")?.addEventListener("click", () => {
+    tonePopoverOpen = !tonePopoverOpen;
+    render();
+  });
+  shell.querySelector<HTMLButtonElement>("button[data-action='loop-mode']")?.addEventListener("click", () => {
+    loopModeEdit = !loopModeEdit;
+    if (!loopModeEdit) {
+      priorEditSelectionId = store.getState().graph.selectedNodeId;
+      stopPerformLoop();
+      store.setState({ expandedNodeId: null, chordFanVisible: false, status: "Play chords mode. Tap a chord to audition it." });
+    } else {
+      const state = store.getState();
+      const restoreId = state.graph.nodes[priorEditSelectionId] ? priorEditSelectionId : state.graph.selectedNodeId;
+      const match = findPickerChord(state, state.graph.nodes[restoreId]);
+      store.setState({
+        graph: { ...state.graph, selectedNodeId: restoreId },
+        selectedFamilyIndex: match?.familyIndex ?? state.selectedFamilyIndex,
+        selectedChordIndex: match?.chordIndex ?? state.selectedChordIndex,
+        status: "Edit mode. Loop playback remains stopped.",
+      });
+    }
+    render();
+  });
+  shell.querySelector<HTMLButtonElement>("[data-tone-action='close']")?.addEventListener("click", () => {
+    tonePopoverOpen = false;
+    render();
+    root.querySelector<HTMLElement>("[data-focus-key='key']")?.focus({ preventScroll: true });
+  });
+  const toneSelect = shell.querySelector<HTMLSelectElement>("select[data-tone-setting='central-tone']");
+  toneSelect?.addEventListener("change", () => updateSettings(
+    { centralTone: normalizeCentralTone(toneSelect.value) },
+    `Central tone set to ${toneSelect.value}; progression transposed`,
+  ));
+  shell.querySelector<HTMLButtonElement>("[data-tone-action='tone-prev']")?.addEventListener("click", () => {
+    const index = CENTRAL_TONES.indexOf(normalizeCentralTone(store.getState().settings.centralTone) as typeof CENTRAL_TONES[number]);
+    const tone = CENTRAL_TONES[(index - 1 + CENTRAL_TONES.length) % CENTRAL_TONES.length];
+    updateSettings({ centralTone: tone }, `Central tone set to ${tone}; progression transposed`);
+  });
+  shell.querySelector<HTMLButtonElement>("[data-tone-action='tone-next']")?.addEventListener("click", () => {
+    const index = CENTRAL_TONES.indexOf(normalizeCentralTone(store.getState().settings.centralTone) as typeof CENTRAL_TONES[number]);
+    const tone = CENTRAL_TONES[(index + 1) % CENTRAL_TONES.length];
+    updateSettings({ centralTone: tone }, `Central tone set to ${tone}; progression transposed`);
+  });
+  const bpmInput = shell.querySelector<HTMLInputElement>("input[data-tone-setting='bpm']");
+  bpmInput?.addEventListener("input", () => {
+    const bpm = Number(bpmInput.value);
+    if (bpmInput.value !== "" && bpm >= 40 && bpm <= 240) updateSettings({ bpm }, `Tempo set to ${bpm} BPM`);
+  });
+  bpmInput?.addEventListener("change", () => {
+    const bpm = normalizeBpm(bpmInput.value);
+    updateSettings({ bpm }, `Tempo set to ${bpm} BPM`);
+  });
+  shell.querySelector<HTMLButtonElement>("[data-tone-action='bpm-minus']")?.addEventListener("click", () => {
+    const bpm = clamp(store.getState().settings.bpm - 1, 40, 240);
+    updateSettings({ bpm }, `Tempo set to ${bpm} BPM`);
+  });
+  shell.querySelector<HTMLButtonElement>("[data-tone-action='bpm-plus']")?.addEventListener("click", () => {
+    const bpm = clamp(store.getState().settings.bpm + 1, 40, 240);
+    updateSettings({ bpm }, `Tempo set to ${bpm} BPM`);
+  });
+  shell.querySelector<HTMLSelectElement>("select[data-tone-setting='time-signature']")?.addEventListener("change", (event) => {
+    updateSettings({ timeSignature: normalizeTimeSignature((event.currentTarget as HTMLSelectElement).value) });
+  });
+  shell.querySelector<HTMLSelectElement>("select[data-tone-setting='beats-per-chord']")?.addEventListener("change", (event) => {
+    updateSettings({ beatsPerChord: normalizeBeatsPerChord((event.currentTarget as HTMLSelectElement).value) });
+  });
+  shell.querySelector<HTMLInputElement>("input[data-tone-setting='swing']")?.addEventListener("input", (event) => {
+    updateSettings({ swing: normalizeSwing((event.currentTarget as HTMLInputElement).value) });
+  });
+  shell.querySelector<HTMLInputElement>("input[data-tone-setting='humanize']")?.addEventListener("input", (event) => {
+    updateSettings({ humanizeAmount: normalizeHumanizeAmount((event.currentTarget as HTMLInputElement).value) });
+  });
+  shell.querySelector<HTMLInputElement>("input[data-tone-setting='accent']")?.addEventListener("input", (event) => {
+    updateSettings({ accentStrength: normalizeAccentStrength((event.currentTarget as HTMLInputElement).value) });
+  });
+  shell.querySelector<HTMLInputElement>("input[data-tone-setting='layer-width']")?.addEventListener("input", (event) => {
+    updateSettings({ layerWidth: normalizeLayerWidth((event.currentTarget as HTMLInputElement).value) });
+  });
+  shell.querySelectorAll<HTMLInputElement>("input[data-tone-range]").forEach((slider) => {
+    slider.addEventListener("pointerdown", (event) => {
+      toneSliderPointerId = event.pointerId;
+      toneSliderHistoryRecorded = false;
+    });
+    slider.addEventListener("input", () => {
+      const value = Number(slider.value);
+      switch (slider.dataset.toneRange) {
+        case "bpm": updateSettings({ bpm: normalizeBpm(value) }, `Tempo set to ${value} BPM`); break;
+        case "swing": updateSettings({ swing: normalizeSwing(value) }); break;
+        case "humanize": updateSettings({ humanizeAmount: normalizeHumanizeAmount(value) }); break;
+        case "accent": updateSettings({ accentStrength: normalizeAccentStrength(value) }); break;
+        case "layer-width": updateSettings({ layerWidth: normalizeLayerWidth(value) }); break;
+      }
+    });
+  });
   shell.querySelectorAll<HTMLElement>(".steps-scroll, .chords-scroll").forEach((list) => {
     list.addEventListener("wheel", (event) => {
       if (event.ctrlKey || event.shiftKey || event.deltaX !== 0 || event.deltaY === 0) return;
@@ -5528,7 +4380,7 @@ function bindCornerControls(shell: HTMLElement): void {
     button.addEventListener("click", () => {
       modalTriggerKey = button.dataset.focusKey ?? null;
       const state = store.getState();
-      updateSettings({ showPanel: true }, "Key and MIDI settings opened");
+      updateSettings({ showPanel: true }, "MIDI panel opened");
       if (state.settings.midiEnabled) void refreshMidiPorts();
     });
   });
@@ -5538,15 +4390,16 @@ function bindCornerControls(shell: HTMLElement): void {
     store.setState({ chordPickerMode: "add-layer", status: "Choose the first chord of your new parallel loop." });
     root.querySelector<HTMLElement>("[data-chord-index]")?.focus();
   });
+  shell.querySelector<HTMLButtonElement>("button[data-action='share-chord-sheet']")?.addEventListener("click", () => openChordSheet(store.getState()));
   shell.querySelectorAll<HTMLButtonElement>("button[data-action='start-loop']").forEach((button) => {
     button.addEventListener("click", () => {
       const state = store.getState();
-      const chord = state.catalog.families[0]?.chords[0];
+      const chord = getSelectedChordFamily(state).chords[0];
       if (!chord) {
-        store.setState({ status: "Unable to start: no starting chord is available." });
+        store.setState({ status: styleAvailabilityMessage(state.catalog, state.activeStyleId) || "Unable to start: no starting chord is available." });
         return;
       }
-      addInitialNode(chord.full_name);
+      addInitialNode(chord);
       if (state.settings.alwaysPlayChords || !performPlaying) playChordPreview(chord, { velocity: 1, humanize: false });
       const target = state.graphFullView
         ? root.querySelector<HTMLElement>("[data-focus-key='graph-add']")
@@ -5560,7 +4413,7 @@ function bindCornerControls(shell: HTMLElement): void {
   shell.querySelector<HTMLButtonElement>("button[data-action='clear-workspace']")?.addEventListener("click", clearWorkspace);
   shell.querySelector<HTMLButtonElement>("button[data-action='cancel-add']")?.addEventListener("click", cancelAdd);
   shell.querySelectorAll<HTMLButtonElement>("button[data-action='remove']").forEach((button) => {
-    button.addEventListener("click", () => removeNode());
+    button.addEventListener("click", () => removeNode(store.getState().graph.selectedNodeId, button.dataset.focusKey === "remove"));
   });
   shell.querySelector<HTMLButtonElement>("button[data-action='undo']")?.addEventListener("click", () => restoreGraphHistory("undo"));
   shell.querySelector<HTMLButtonElement>("button[data-action='redo']")?.addEventListener("click", () => restoreGraphHistory("redo"));
@@ -5578,12 +4431,12 @@ function bindCornerControls(shell: HTMLElement): void {
     selectFamily(Number((event.currentTarget as HTMLSelectElement).value));
   });
   shell.querySelectorAll<HTMLButtonElement>("button[data-chord-index]").forEach((button) => {
-    button.addEventListener("click", () => selectChord(Number(button.dataset.chordIndex)));
+    button.addEventListener("click", () => selectChord(Number(button.dataset.chordIndex), true));
   });
   shell.querySelectorAll<HTMLButtonElement>("button[data-node-id]").forEach((button) => {
     button.addEventListener("click", () => {
       const nodeId = Number(button.dataset.nodeId);
-      selectGraphNode(nodeId);
+      selectGraphNode(nodeId, false, true);
       const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
       if (canvas) panTowardsNode(canvas, nodeId, 1);
     });
@@ -5591,44 +4444,49 @@ function bindCornerControls(shell: HTMLElement): void {
 
   shell.querySelector<HTMLButtonElement>("button[data-action='recenter']")?.addEventListener("click", centerGraph);
   shell.querySelector<HTMLButtonElement>("button[data-action='full-view']")?.addEventListener("click", () => {
-    store.setState({ graphFullView: !store.getState().graphFullView });
+    const { graphFullView, graphLoopOnly } = store.getState();
+    store.setState({
+      graphFullView: !graphLoopOnly,
+      graphLoopOnly: graphFullView && !graphLoopOnly,
+    });
     centerGraph();
   });
 
   shell.querySelector<HTMLButtonElement>("button[data-action='saved-loops']")?.addEventListener("click", () => {
-    modalTriggerKey = "saved";
-    const state = store.getState();
-    const selectedLoop = state.savedLoops.find((loop) => loop.id === state.savedLoopSelectedId);
-    let nextDraft = state.savedLoopDraft;
-    if (selectedLoop) {
-      nextDraft = selectedLoop.name;
-      store.setState({
-        ...state,
-        savedLoopDraft: nextDraft,
-      });
-    } else if (!state.savedLoopDraft.trim()) {
-      nextDraft = nextGeneratedLoopName(state.savedLoops);
-      store.setState({
-        ...state,
-        savedLoopDraft: nextDraft,
-      });
-    }
-    restoreSavedLoopNameFocus = true;
-    savedLoopNameCursor = nextDraft.length;
-    updateSettings({ showSavedLoopsPanel: true }, "Saved loops opened");
+    openSavedLoopsPanel("saved");
   });
 
-  shell.querySelector<HTMLButtonElement>("button[data-action='perform']")?.addEventListener("click", () => {
-    if (performPlaying) {
-      stopPerformLoop();
-      store.setState({ status: "Loop paused" });
-    } else {
-      const metronomeWasEnabled = store.getState().settings.metronomeEnabled;
-      startPerformLoop({ resetCursor: true });
-      if (!metronomeWasEnabled || store.getState().settings.metronomeEnabled) {
-        store.setState({ status: "Playing loop" });
-      }
-    }
+  shell.querySelectorAll<HTMLButtonElement>("button[data-action='perform']").forEach((button) => {
+    button.addEventListener("click", togglePerformPlayback);
+  });
+}
+
+function openSavedLoopsPanel(trigger: string | null): void {
+  modalTriggerKey = trigger;
+  const state = store.getState();
+  const selectedLoop = state.savedLoops.find((loop) => loop.id === state.savedLoopSelectedId);
+  const nextDraft = selectedLoop?.name
+    ?? (state.savedLoopDraft.trim() ? state.savedLoopDraft : nextGeneratedLoopName(state.savedLoops));
+  if (nextDraft !== state.savedLoopDraft) store.setState({ savedLoopDraft: nextDraft });
+  restoreSavedLoopNameFocus = true;
+  savedLoopNameCursor = nextDraft.length;
+  updateSettings({ showSavedLoopsPanel: true }, "Saved loops opened");
+}
+
+function bindAppMenuPanel(shell: HTMLElement): void {
+  shell.querySelectorAll<HTMLElement>("[data-app-menu-action='close']").forEach((element) => {
+    element.addEventListener("click", () => updateSettings({ showAppMenuPanel: false }, "App menu closed"));
+  });
+  shell.querySelector<HTMLSelectElement>("select[data-app-menu-setting='chord-style']")?.addEventListener("change", (event) => {
+    selectStyle((event.currentTarget as HTMLSelectElement).value);
+  });
+  shell.querySelector<HTMLInputElement>("input[data-app-menu-setting='always-play-chords']")?.addEventListener("change", (event) => {
+    const checked = (event.currentTarget as HTMLInputElement).checked;
+    updateSettings({ alwaysPlayChords: checked }, checked ? "Always play chords on" : "Always play chords off");
+  });
+  shell.querySelector<HTMLInputElement>("input[data-app-menu-setting='debug-footer']")?.addEventListener("change", (event) => {
+    const checked = (event.currentTarget as HTMLInputElement).checked;
+    updateSettings({ debugFooterEnabled: checked, debugFooterCollapsed: false }, checked ? "Debug console enabled" : "Debug console disabled");
   });
 }
 
@@ -5655,21 +4513,9 @@ function bindSettingsPanel(shell: HTMLElement): void {
 
     updateSettings({ midiEnabled: true }, "Enabling MIDI...");
 
-    await refreshMidiPorts();
-    const access = await ensureMidiAccess();
-    if (!access) {
-      appendDebugLog("[midi] MIDI enable failed: Web MIDI access unavailable");
-      updateSettings({ midiEnabled: false }, midiUnavailableStatusMessage());
-      return;
-    }
+    if (!await refreshMidiPorts()) return;
 
     const latest = store.getState();
-    if (latest.settings.midiPorts.length === 0) {
-      appendDebugLog("[midi] MIDI enable failed: no output ports found");
-      updateSettings({ midiEnabled: false }, "No MIDI output ports found");
-      return;
-    }
-
     appendDebugLog(`[midi] MIDI enabled with port ${latest.settings.midiPortId || "(first available)"}`);
     updateSettings({ midiEnabled: true }, "MIDI enabled");
   });
@@ -5770,6 +4616,10 @@ function bindPerformPanel(shell: HTMLElement): void {
     element.addEventListener("click", () => {
       updateSettings({ showPerformPanel: false }, "Perform options closed");
     });
+  });
+
+  shell.querySelector<HTMLSelectElement>("select[data-perform-setting='chord-style']")?.addEventListener("change", (event) => {
+    selectStyle((event.currentTarget as HTMLSelectElement).value);
   });
 
   shell.querySelector<HTMLButtonElement>("[data-perform-action='toggle-bass']")?.addEventListener("click", () => {
@@ -6237,7 +5087,7 @@ function bindNodeTimingPanel(shell: HTMLElement): void {
       return;
     }
 
-    const match = findChordInCatalog(state.catalog, node.chordName);
+    const match = findChordInCatalog(state.catalog, node.chordName, node.chordId);
     const chord = match ? state.catalog.families[match.familyIndex]?.chords[match.chordIndex] : null;
     if (chord) {
       playChordPreview(chord, {
@@ -6378,7 +5228,7 @@ function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
     const point = pointerToCanvas(canvas, event);
     const hit = hitTest(hitZones, point);
     const startedOnCenter = hit?.kind === "center";
-    const draggingGraphNode = hit?.kind === "graph-node" || startedOnCenter;
+    const draggingGraphNode = loopModeEdit && (hit?.kind === "graph-node" || startedOnCenter);
     const panGesture = !hit;
     const state = store.getState();
 
@@ -6522,15 +5372,15 @@ function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
     } else if (!pressContext.moved) {
       const hit = hitTest(hitZones, point);
       if (hit?.kind === "family") {
-        selectFamily(hit.index);
+        if (loopModeEdit) selectFamily(hit.index);
       } else if (hit?.kind === "chord") {
-        selectChord(hit.index);
+        if (loopModeEdit) selectChord(hit.index);
       } else if (hit?.kind === "add") {
-        addNode(hit.nodeId);
+        if (loopModeEdit) addNode(hit.nodeId);
       } else if (hit?.kind === "remove") {
-        removeNode(hit.nodeId);
+        if (loopModeEdit) removeNode(hit.nodeId);
       } else if (hit?.kind === "center") {
-        cycleSelectedNode();
+        if (loopModeEdit) cycleSelectedNode();
       } else if (hit?.kind === "graph-node") {
         selectGraphNode(hit.nodeId, true);
       } else if (!hit) {
@@ -6562,6 +5412,104 @@ function bindCanvasInteractions(canvas: HTMLCanvasElement): void {
   });
 }
 
+function bindGraphKeyboard(shell: HTMLElement): void {
+  const disclosure = shell.querySelector<HTMLDetailsElement>(".graph-keyboard");
+  if (!disclosure) return;
+  const focusSelected = () => {
+    const id = store.getState().graph.selectedNodeId;
+    const target = root.querySelector<HTMLElement>(`[data-focus-key="graph-node-${id}"]`)
+      ?? root.querySelector<HTMLElement>("[data-focus-key='graph-keyboard']");
+    target?.focus();
+  };
+  const togglePicker = () => {
+    const state = store.getState();
+    if (!selectedGraphNode(state)) return;
+    if (state.expandedNodeId !== null) {
+      store.setState({ expandedNodeId: null, chordFanVisible: false, status: "Chord picker closed" });
+    } else {
+      selectGraphNode(state.graph.selectedNodeId, true);
+    }
+  };
+
+  disclosure.querySelectorAll<HTMLButtonElement>("[data-graph-node]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = Number(button.dataset.graphNode);
+      selectGraphNode(id);
+      const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
+      if (canvas) panTowardsNode(canvas, id, 1);
+    });
+  });
+  disclosure.querySelector<HTMLButtonElement>("[data-graph-picker]")?.addEventListener("click", togglePicker);
+  disclosure.querySelectorAll<HTMLButtonElement>("[data-graph-family]").forEach((button) => {
+    button.addEventListener("click", () => selectFamily(Number(button.dataset.graphFamily)));
+  });
+  disclosure.querySelectorAll<HTMLButtonElement>("[data-graph-chord]").forEach((button) => {
+    button.addEventListener("click", () => selectChord(Number(button.dataset.graphChord)));
+  });
+  disclosure.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (!disclosure.open || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
+      || (target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select, [role='textbox']")))) return;
+    const state = store.getState();
+    const sequence = graphSequence(state.graph);
+    const node = selectedGraphNode(state);
+    const key = event.key.toLowerCase();
+    if (key === "escape" && state.expandedNodeId !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      togglePicker();
+      root.querySelector<HTMLElement>("[data-focus-key='graph-picker']")?.focus({ preventScroll: true });
+    } else if (!event.shiftKey && (key === "[" || key === "]") && sequence.length) {
+      event.preventDefault();
+      const index = sequence.findIndex((item) => item.id === state.graph.selectedNodeId);
+      const next = sequence[wrapIndex(index + (key === "]" ? 1 : -1), sequence.length)];
+      selectGraphNode(next.id);
+      const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
+      if (canvas) panTowardsNode(canvas, next.id, 1);
+      focusSelected();
+    } else if (loopModeEdit && !event.shiftKey && key === "c" && node) {
+      event.preventDefault();
+      addNode();
+      focusSelected();
+    } else if (loopModeEdit && !event.shiftKey && (key === "delete" || key === "backspace") && node) {
+      event.preventDefault();
+      removeNode();
+      focusSelected();
+    } else if (loopModeEdit && !event.shiftKey && key === "o" && node) {
+      event.preventDefault();
+      togglePicker();
+      root.querySelector<HTMLElement>("[data-focus-key='graph-picker']")?.focus({ preventScroll: true });
+    } else if (loopModeEdit && !event.shiftKey && key === "d" && node) {
+      event.preventDefault();
+      modalTriggerKey = `graph-node-${node.id}`;
+      openNodeTimingPanel(node.id);
+    } else if (!event.shiftKey && key === "f") {
+      event.preventDefault();
+      centerGraph();
+    } else if (key === "+" || key === "=" || key === "-" || key === "_") {
+      event.preventDefault();
+      const current = viewportAnimation?.to ?? { ...scenePan, zoom: sceneZoom };
+      animateViewport({ ...current, zoom: clamp(current.zoom + (key === "+" || key === "=" ? 0.1 : -0.1), 0.30, 1.85) });
+    } else if (["arrowleft", "arrowright", "arrowup", "arrowdown"].includes(key)) {
+      if (event.shiftKey && (!node || !loopModeEdit)) return;
+      event.preventDefault();
+      const dx = key === "arrowleft" ? -24 : key === "arrowright" ? 24 : 0;
+      const dy = key === "arrowup" ? -24 : key === "arrowdown" ? 24 : 0;
+      if (event.shiftKey && node) {
+        const offset = nodeOffsets[node.id] ?? { x: 0, y: 0 };
+        nodeOffsets[node.id] = { x: offset.x + dx / sceneZoom, y: offset.y + dy / sceneZoom };
+        nodeVelocities[node.id] = { vx: 0, vy: 0 };
+        forceSettled = false;
+        saveInteractionState();
+        requestSceneFrame();
+      } else {
+        const current = viewportAnimation?.to ?? { ...scenePan, zoom: sceneZoom };
+        animateViewport({ ...current, x: current.x + dx, y: current.y + dy });
+      }
+    }
+  });
+}
+
 let checkedInitialViewport = false;
 
 function mountStage(): void {
@@ -6587,22 +5535,32 @@ function mountStage(): void {
   }
   hitZones = buildHitZones(layout, geometry, state);
   bindCornerControls(shell);
+  bindAppMenuPanel(shell);
   bindSettingsPanel(shell);
   bindPerformPanel(shell);
   bindNodeTimingPanel(shell);
   bindSavedLoopsPanel(shell);
   bindDebugFooter(shell);
   bindCanvasInteractions(canvas);
+  bindGraphKeyboard(shell);
   shell.addEventListener("keydown", (event) => {
     const modal = shell.querySelector<HTMLElement>(".settings-modal.open");
     const panel = modal?.querySelector<HTMLElement>(".settings-panel");
     if (!panel) {
       if (event.key === "Escape") {
-        if (store.getState().chordPickerMode !== "change") {
+        const state = store.getState();
+        if (state.graphFullView) {
+          event.preventDefault();
+          store.setState({
+            graphFullView: false,
+            graphLoopOnly: false,
+            expandedNodeId: null,
+            chordFanVisible: false,
+            chordPickerMode: "change",
+          });
+        } else if (state.chordPickerMode !== "change") {
           event.preventDefault();
           cancelAdd();
-        } else {
-          store.setState({ graphFullView: false, expandedNodeId: null, chordFanVisible: false });
         }
       }
       return;
@@ -6637,6 +5595,7 @@ function mountStage(): void {
   }
 
   resizeObserver = new ResizeObserver(() => {
+    updateTonePopoverHeight();
     const c = root.querySelector<HTMLCanvasElement>(".webgl-stage");
     if (!c) {
       return;
@@ -6662,7 +5621,7 @@ function mountStage(): void {
   }
 
   try {
-    stage = new WebGlStage(canvas);
+    stage = new WebGlStage(canvas, buildLayout(1, 1), MAX_SEGMENTS);
   } catch {
     webglUnavailable = true;
     stage = null;
@@ -6673,8 +5632,78 @@ function mountStage(): void {
   stage.setScene(state, layout, geometry);
 }
 
+window.addEventListener("keydown", (event) => {
+  const state = store.getState();
+  if (event.key === "Escape" && tonePopoverOpen) {
+    event.preventDefault();
+    tonePopoverOpen = false;
+    render();
+    root.querySelector<HTMLElement>("[data-focus-key='key']")?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.key === " " && !event.repeat) {
+    const target = event.target;
+    const editable = target instanceof HTMLElement
+      && (target.isContentEditable || !!target.closest("input, textarea, select, button, summary, [role='textbox'], [role='button']"));
+    const modalOpen = !!root.querySelector(".settings-modal.open, dialog[open]");
+    if (editable || modalOpen || graphHeadIds(state.graph).length === 0) return;
+    event.preventDefault();
+    togglePerformPlayback();
+    return;
+  }
+  if (event.key === "Escape" && !event.defaultPrevented && state.graphFullView) {
+    const modalOpen = !!root.querySelector(".settings-modal.open, dialog[open]");
+    if (modalOpen) return;
+    event.preventDefault();
+    store.setState({
+      graphFullView: false,
+      graphLoopOnly: false,
+      expandedNodeId: null,
+      chordFanVisible: false,
+      chordPickerMode: "change",
+    });
+
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (!tonePopoverOpen || !(event.target instanceof Element)) return;
+  if (event.target.closest(".tone-popover, [data-action='tone-popover']")) return;
+  tonePopoverOpen = false;
+  render();
+});
+
+function finishToneSliderGesture(event: PointerEvent): void {
+  if (event.pointerId !== toneSliderPointerId) return;
+  endToneSliderGesture();
+}
+
+function endToneSliderGesture(): void {
+  if (toneSliderPointerId === null) return;
+  toneSliderPointerId = null;
+  toneSliderHistoryRecorded = false;
+  render();
+}
+
+window.addEventListener("pointerup", finishToneSliderGesture);
+window.addEventListener("pointercancel", finishToneSliderGesture);
+window.addEventListener("blur", endToneSliderGesture);
+
 let prevModalKey = "";
 let wasModalOpen = false;
+let renderedStyleId = "";
+
+function updateTonePopoverHeight(): void {
+  const popover = root.querySelector<HTMLElement>(".tone-popover");
+  const panel = root.querySelector<HTMLElement>(".graph-panel");
+  if (!popover || !panel) return;
+  if (window.matchMedia("(max-width: 700px)").matches) {
+    popover.style.removeProperty("max-height");
+    return;
+  }
+  const available = panel.getBoundingClientRect().bottom - popover.getBoundingClientRect().top - 8;
+  popover.style.maxHeight = `${Math.max(44, available)}px`;
+}
 
 function render(): void {
   const state = store.getState();
@@ -6684,19 +5713,46 @@ function render(): void {
 
   const stateForRender = { ...state, status: currentStatus };
   const anyModalOpen = state.settings.showPanel
+    || state.settings.showAppMenuPanel
     || state.settings.showPerformPanel
     || state.settings.showSavedLoopsPanel
     || state.settings.showNodeTimingPanel;
-  const modalKey = `${state.settings.showPanel}-${state.settings.showPerformPanel}-${state.settings.showSavedLoopsPanel}-${state.settings.showNodeTimingPanel}-${state.nodeTimingModalNodeId ?? "none"}`;
+  const modalKey = `${state.settings.showPanel}-${state.settings.showAppMenuPanel}-${state.settings.showPerformPanel}-${state.settings.showSavedLoopsPanel}-${state.settings.showNodeTimingPanel}-${state.nodeTimingModalNodeId ?? "none"}`;
   const shellExists = !!root.querySelector(".stage-shell");
+  if (toneSliderPointerId !== null && tonePopoverOpen && !anyModalOpen && shellExists) {
+    const values = {
+      bpm: state.settings.bpm,
+      swing: state.settings.swing,
+      humanize: state.settings.humanizeAmount,
+      accent: state.settings.accentStrength,
+      "layer-width": state.settings.layerWidth,
+    };
+    for (const [setting, value] of Object.entries(values)) {
+      const input = root.querySelector<HTMLInputElement>(`[data-tone-setting="${setting}"]`);
+      if (input) input.value = String(value);
+    }
+    const keyButton = root.querySelector<HTMLButtonElement>("[data-action='tone-popover']");
+    if (keyButton) keyButton.setAttribute("aria-label", `Change key and tempo, currently ${state.settings.centralTone}, ${state.settings.bpm} BPM`);
+    const keyBpm = root.querySelector<HTMLElement>("[data-key-tempo-bpm]");
+    if (keyBpm) keyBpm.textContent = `${state.settings.bpm} BPM`;
+    const transportTempo = root.querySelector<HTMLElement>(".transport-copy span");
+    if (transportTempo && loopModeEdit) transportTempo.textContent = `${state.settings.bpm} BPM · ${state.settings.timeSignature} time`;
+    const undo = root.querySelector<HTMLButtonElement>("[data-action='undo']");
+    if (undo) undo.disabled = !loopModeEdit || undoGraphHistory.length === 0;
+    const redo = root.querySelector<HTMLButtonElement>("[data-action='redo']");
+    if (redo) redo.disabled = !loopModeEdit || redoGraphHistory.length === 0;
+    return;
+  }
   const canUseModalFastPath = anyModalOpen
     && shellExists
     && modalKey === prevModalKey
+    && state.activeStyleId === renderedStyleId
     && !state.settings.showSavedLoopsPanel;
 
   // When a modal is already open and its visibility didn't change, skip full
   // innerHTML re-render to preserve open <select> dropdowns and focused inputs.
   if (canUseModalFastPath) {
+    updatePlatformStatus();
     const canvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
     if (canvas) redrawCanvasOnly(canvas, { preserveOverlay: true });
     const settingsFeedback = root.querySelector<HTMLElement>("[data-settings-feedback]");
@@ -6825,8 +5881,18 @@ function render(): void {
     return;
   }
 
+  const existingKeyboard = root.querySelector<HTMLDetailsElement>(".graph-keyboard");
+  if (existingKeyboard) graphKeyboardOpen = existingKeyboard.open;
+  const rhythmOpen = root.querySelector<HTMLDetailsElement>(".rhythm-section")?.open ?? false;
+  const activeToneControl = document.activeElement instanceof HTMLElement && document.activeElement.closest(".tone-popover")
+    ? document.activeElement
+    : null;
+  const toneControlSetting = activeToneControl?.dataset.toneSetting;
+  const toneControlAction = activeToneControl?.dataset.toneAction;
+  const toneInputDraft = activeToneControl instanceof HTMLInputElement ? activeToneControl.value : null;
   const focusKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
-  const scrollSelector = ".workspace, .composer-panel, .steps-scroll, .chords-scroll";
+  const focusWasInModal = document.activeElement instanceof HTMLElement && !!document.activeElement.closest(".settings-modal.open");
+  const scrollSelector = ".workspace, .composer-panel, .steps-scroll, .chords-scroll, .settings-panel, .tone-popover, .graph-keyboard, .graph-keyboard-content";
   const scrollPositions = Array.from(root.querySelectorAll<HTMLElement>(scrollSelector)).map((element) => ({
     left: element.scrollLeft,
     top: element.scrollTop,
@@ -6834,11 +5900,15 @@ function render(): void {
   const closingModal = wasModalOpen && !anyModalOpen;
   prevModalKey = modalKey;
   wasModalOpen = anyModalOpen;
+  renderedStyleId = state.activeStyleId;
 
   const oldCanvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
   const placeholderLayout = buildLayout(oldCanvas?.clientWidth ?? window.innerWidth, oldCanvas?.clientHeight ?? window.innerHeight);
   const geometry = buildSceneGeometry(stateForRender, placeholderLayout);
   overlay(root, stateForRender, placeholderLayout, geometry);
+  const rhythmSection = root.querySelector<HTMLDetailsElement>(".rhythm-section");
+  if (rhythmSection) rhythmSection.open = rhythmOpen;
+  updateTonePopoverHeight();
 
   // Trap focus inside open modals by marking background as inert.
   const bgElements = [
@@ -6868,7 +5938,9 @@ function render(): void {
     element.scrollLeft = scrollPositions[index]?.left ?? 0;
     element.scrollTop = scrollPositions[index]?.top ?? 0;
   });
-  if (!anyModalOpen) {
+  if (anyModalOpen && focusWasInModal && focusKey) {
+    root.querySelector<HTMLElement>(`.settings-modal.open [data-focus-key="${focusKey}"]`)?.focus({ preventScroll: true });
+  } else if (!anyModalOpen) {
     const key = closingModal ? modalTriggerKey : focusKey;
     if (key) {
       const target = Array.from(root.querySelectorAll<HTMLElement>("[data-focus-key]"))
@@ -6877,11 +5949,23 @@ function render(): void {
         root.querySelector<HTMLElement>("[data-focus-key='graph-add']")?.focus({ preventScroll: true });
       } else if (target instanceof HTMLButtonElement && target.disabled && (key === "graph-undo" || key === "graph-redo")) {
         root.querySelector<HTMLElement>(`[data-focus-key='${key === "graph-undo" ? "graph-redo" : "graph-undo"}']:not(:disabled)`)?.focus({ preventScroll: true });
+      } else if (!target && (key.startsWith("graph-node-") || key.startsWith("graph-family-") || key.startsWith("graph-chord-") || key === "graph-picker")) {
+        const fallback = root.querySelector<HTMLElement>(`[data-focus-key="graph-node-${state.graph.selectedNodeId}"]`)
+          ?? root.querySelector<HTMLElement>("[data-focus-key='graph-keyboard']");
+        fallback?.focus({ preventScroll: true });
       } else {
         target?.focus({ preventScroll: true });
       }
     }
     if (closingModal) modalTriggerKey = null;
+    if (tonePopoverOpen && (toneControlSetting || toneControlAction)) {
+      const selector = toneControlSetting
+        ? `[data-tone-setting="${toneControlSetting}"]`
+        : `[data-tone-action="${toneControlAction}"]`;
+      const control = root.querySelector<HTMLElement>(selector);
+      if (control instanceof HTMLInputElement && toneInputDraft !== null) control.value = toneInputDraft;
+      control?.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -6892,16 +5976,37 @@ function animate(now: number): void {
 
 store.subscribe((state, previous) => {
   if (restoringGraphHistory) return;
-  if (resetGraphHistory || state.settings.centralTone !== previous.settings.centralTone) {
+  if (resetGraphHistory) {
     undoGraphHistory.length = 0;
     redoGraphHistory.length = 0;
     pendingGraphHistoryEntry = null;
     resetGraphHistory = false;
-  } else if (state.graph !== previous.graph && graphContentSignature(state.graph) !== graphContentSignature(previous.graph)) {
-    undoGraphHistory.push(pendingGraphHistoryEntry ?? graphHistoryEntry(previous.graph));
+  } else if (
+    (state.graph !== previous.graph && graphContentSignature(state.graph) !== graphContentSignature(previous.graph))
+    || state.settings.centralTone !== previous.settings.centralTone
+    || state.settings.bpm !== previous.settings.bpm
+  ) {
+    const sliderBpmChange = toneSliderPointerId !== null
+      && state.graph === previous.graph
+      && state.settings.centralTone === previous.settings.centralTone
+      && state.settings.bpm !== previous.settings.bpm;
+    if (sliderBpmChange && toneSliderHistoryRecorded) return;
+    undoGraphHistory.push(pendingGraphHistoryEntry ?? graphHistoryEntry(previous.graph, previous.settings));
+    if (sliderBpmChange) toneSliderHistoryRecorded = true;
     if (undoGraphHistory.length > 100) undoGraphHistory.shift();
     redoGraphHistory.length = 0;
     pendingGraphHistoryEntry = null;
+  }
+});
+store.subscribe((state, previous) => {
+  if (applyingModalHistory) return;
+  const before = appModalHistoryEntry(previous);
+  const after = appModalHistoryEntry(state);
+  if (!before && after) pushModalHistoryEntry(after);
+  else if (before && !after) closeModalHistoryEntry(before.kind);
+  else if (before?.kind === "node" && after?.kind === "node"
+    && before.nodeId !== after.nodeId && currentModalHistoryEntry()?.kind === "node") {
+    replaceModalHistoryEntry(after);
   }
 });
 store.subscribe((state, previous) => {
@@ -6928,6 +6033,27 @@ if (!FORCE_CANVAS_RENDERER) {
   rafId = window.requestAnimationFrame(animate);
 }
 requestSceneFrame();
+
+function pauseForBackground(): void {
+  const wasPlaying = performPlaying;
+  stopPerformLoop();
+  saveInteractionState();
+  const settings = store.getState().settings;
+  if (settings.midiEnabled && settings.midiPortId) {
+    for (const channel of new Set([settings.progressionMidiChannel, settings.bassMidiChannel, settings.drumsMidiChannel])) {
+      void sendMidiData(settings.midiPortId, [0xb0 + channel - 1, 123, 0]).catch(reportMidiError);
+    }
+  }
+  if (audioContextRef?.state === "running") {
+    void audioContextRef.suspend().catch(reportAudioError);
+  }
+  if (wasPlaying) reportPlatformStatus("lifecycle", "Playback paused in background. Return to the app and tap Play to resume.");
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pauseForBackground();
+});
+window.addEventListener("sonic-app-background", pauseForBackground);
 
 window.addEventListener("beforeunload", () => {
   saveInteractionState();

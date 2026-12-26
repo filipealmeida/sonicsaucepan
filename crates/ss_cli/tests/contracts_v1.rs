@@ -59,6 +59,44 @@ fn contract_v1_resolve_chord_envelope_matches_fixture() {
 }
 
 #[test]
+fn interval_cases_match_v1_resolve_contract() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contracts/fixtures/interval_cases.json"
+    ))
+    .expect("interval cases");
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contracts/fixtures/v1/interval_resolutions_enveloped.json"
+    ))
+    .expect("interval response fixtures");
+    let cases = cases["cases"].as_array().expect("cases array");
+    let expected = expected.as_array().expect("response array");
+    assert_eq!(cases.len(), expected.len());
+
+    for (case, fixture) in cases.iter().zip(expected) {
+        let name = case["name"].as_str().expect("case name");
+        assert_eq!(case["name"], fixture["name"]);
+        let rust = &case["rust"];
+        let request = ResolveChordRequest {
+            chord_json: serde_json::to_string(&rust["chord"]).expect("chord JSON"),
+            central_tone: rust["central_tone"].as_str().expect("central tone").into(),
+            base_octave: 4,
+        };
+        let plain = service::resolve_chord_request(&request).expect(name);
+        assert_eq!(
+            serde_json::json!(plain.resolved.midi_notes),
+            rust["midi_notes"],
+            "{name}"
+        );
+        let envelope = service::resolve_chord_request_enveloped(&request).expect(name);
+        assert_eq!(
+            serde_json::to_value(envelope).unwrap(),
+            fixture["response"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn contract_v1_graph_envelopes_match_fixtures() {
     let mut graph = GraphService::new("Cmaj7".to_string());
 

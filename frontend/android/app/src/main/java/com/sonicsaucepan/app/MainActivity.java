@@ -10,4 +10,12 @@ public class MainActivity extends BridgeActivity {
 		registerPlugin(NativeMidiPlugin.class);
 		super.onCreate(savedInstanceState);
 	}
+
+	@Override
+	public void onPause() {
+		if (bridge != null) {
+			bridge.triggerWindowJSEvent("sonic-app-background");
+		}
+		super.onPause();
+	}
 }

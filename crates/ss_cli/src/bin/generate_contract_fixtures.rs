@@ -2,9 +2,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use ss_core::service::{
     self, CatalogValidationRequest, GraphAddAfterInlineNameRequest, GraphRemoveRequest,
@@ -46,6 +46,32 @@ fn build_fixtures() -> Result<Vec<(&'static str, Value)>> {
         base_octave: 4,
     })?;
 
+    let interval_cases: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/fixtures/interval_cases.json"
+    ))?;
+    let cases = interval_cases["cases"]
+        .as_array()
+        .context("interval cases must be an array")?;
+    let mut interval_resolutions = Vec::with_capacity(cases.len());
+    for case in cases {
+        let name = case["name"]
+            .as_str()
+            .context("missing interval case name")?;
+        let rust = &case["rust"];
+        let response = service::resolve_chord_request_enveloped(&ResolveChordRequest {
+            chord_json: serde_json::to_string(&rust["chord"])?,
+            central_tone: rust["central_tone"]
+                .as_str()
+                .context("missing central tone")?
+                .to_string(),
+            base_octave: 4,
+        })?;
+        if serde_json::to_value(&response.payload.resolved.midi_notes)? != rust["midi_notes"] {
+            bail!("interval case {name} differs from its expected MIDI notes");
+        }
+        interval_resolutions.push(json!({ "name": name, "response": response }));
+    }
+
     let mut graph = GraphService::new("Cmaj7".to_string());
 
     let add_1 = graph.add_after_inline_name_request_enveloped(GraphAddAfterInlineNameRequest {
@@ -79,6 +105,10 @@ fn build_fixtures() -> Result<Vec<(&'static str, Value)>> {
             serde_json::to_value(resolve_env)?,
         ),
         (
+            "interval_resolutions_enveloped.json",
+            json!(interval_resolutions),
+        ),
+        (
             "graph_add_after_enveloped.json",
             serde_json::to_value(add_1)?,
         ),
@@ -86,10 +116,7 @@ fn build_fixtures() -> Result<Vec<(&'static str, Value)>> {
             "graph_ordered_cycle_enveloped.json",
             serde_json::to_value(cycle)?,
         ),
-        (
-            "graph_remove_enveloped.json",
-            serde_json::to_value(remove)?,
-        ),
+        ("graph_remove_enveloped.json", serde_json::to_value(remove)?),
     ])
 }
 
