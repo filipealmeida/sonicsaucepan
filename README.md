@@ -74,6 +74,9 @@ Loops added during playback join on the next beat instead of starting between
 beats. Toggling bass or rhythm keeps the transport running, so re-enabled parts
 resume at the current beat/bar position. Sub-beat chords follow the same swing
 as the other parts; deliberate humanization still adds small timing variations.
+Playback schedules audio approximately 150 ms ahead to tolerate brief UI
+delays, so starting playback and applying live edits to unscheduled notes may
+take a moment.
 
 On pull requests and pushes to `main`, `.github/workflows/contracts.yml`
 continues to check contract fixtures. `.github/workflows/ci.yml` runs Rust
@@ -232,7 +235,7 @@ Never commit the keystore or put its passwords in the repository. The same
 keystore must be kept securely for future app updates. Before each release,
 update `versionName` and increment `versionCode` in
 `frontend/android/app/build.gradle`. Push a matching version tag, for example
-`v1.0.5`; the workflow builds a signed APK and creates or updates that GitHub
+`v1.0.6`; the workflow builds a signed APK and creates or updates that GitHub
 Release with the APK attached.
 
 - Build debug APK, install on first authorized USB Android device, and launch app:

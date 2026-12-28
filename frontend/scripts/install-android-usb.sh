@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-apk_path="android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.5-debug.apk"
+apk_path="android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.6-debug.apk"
 component_name="com.sonicsaucepan.app.debug/com.sonicsaucepan.app.MainActivity"
 
 if [[ ! -f "$apk_path" ]]; then

@@ -87,7 +87,7 @@ test("chord notes distinguish playback, suggestions and printable shapes across 
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__chordNotes = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
-  await page.clock.runFor(60);
+  await page.clock.runFor(160);
   await expect(summary).toContainText("Playing · Loop 1, step 1");
   const pianoKey = notes.getByRole("button", { name: "Play C4" });
   await pianoKey.focus();

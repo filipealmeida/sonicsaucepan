@@ -71,7 +71,7 @@ test("loops, bass and rhythm share exact onsets without accumulating callback or
   const h = harness({ workMs: 8 });
   h.controller.toggle();
   h.advance(8 * 64, 12);
-  const expected = Array.from({ length: 65 }, (_, i) => 0.05 + i * 0.5);
+  const expected = Array.from({ length: 65 }, (_, i) => 0.15 + i * 0.5);
   for (const head of [0, 1]) {
     assert.deepEqual(h.events.filter((e) => e.kind === "step" && e.head === head).map((e) => e.time), expected);
     assert.deepEqual(h.events.filter((e) => e.kind === "bass" && e.head === head).map((e) => e.time), expected);
@@ -96,8 +96,8 @@ test("live graph edits preserve existing phase and new loops wait for the next s
   assert.equal(h.controller.tracks[0].cursorNodeId, 0);
   h.advance(6);
   assert.deepEqual(h.events.filter((e) => e.kind === "step").slice(-2), [
-    { kind: "step", head: 0, step: 1, time: 0.55 },
-    { kind: "step", head: 1, step: 0, time: 0.55 },
+    { kind: "step", head: 0, step: 1, time: 0.65 },
+    { kind: "step", head: 1, step: 0, time: 0.65 },
   ]);
   h.advance(24);
   assert.equal(h.controller.tracks[0].cursorNodeId, 2);
@@ -123,10 +123,10 @@ test("bass and rhythm toggles resume at the running beat and bar position", () =
   h.state.settings.metronomeEnabled = true;
   h.advance(6);
   assert.deepEqual(h.events.filter((e) => e.kind === "bass"), [
-    { kind: "bass", head: 0, notes: [36], time: 1.05 },
+    { kind: "bass", head: 0, notes: [36], time: 1.15 },
   ]);
   assert.deepEqual(h.events.filter((e) => e.kind === "rhythm"), [
-    { kind: "rhythm", notes: [42], time: 1.05 },
+    { kind: "rhythm", notes: [42], time: 1.15 },
   ]);
   h.state.settings.metronomeEnabled = false;
   h.state.settings.bassEnabled = false;
@@ -134,8 +134,8 @@ test("bass and rhythm toggles resume at the running beat and bar position", () =
   h.state.settings.metronomeEnabled = true;
   h.state.settings.bassEnabled = true;
   h.advance(8);
-  assert.deepEqual(h.events.filter((e) => e.kind === "rhythm").at(-1), { kind: "rhythm", notes: [37], time: 2.05 });
-  assert.equal(h.events.filter((e) => e.kind === "bass").at(-1).time, 2.05);
+  assert.deepEqual(h.events.filter((e) => e.kind === "rhythm").at(-1), { kind: "rhythm", notes: [37], time: 2.15 });
+  assert.equal(h.events.filter((e) => e.kind === "bass").at(-1).time, 2.15);
 });
 
 test("mixed sub-beat loops follow global swing and live tempo changes without phase drift", () => {
@@ -144,9 +144,9 @@ test("mixed sub-beat loops follow global swing and live tempo changes without ph
   h.state.graph.nodes[2].beatsPerChordOverride = 0.5;
   h.controller.start();
   h.advance(16);
-  assert.deepEqual(h.events.filter((e) => e.kind === "step" && e.head === 0).map((e) => e.time), [0.05, 0.675, 1.05]);
+  assert.deepEqual(h.events.filter((e) => e.kind === "step" && e.head === 0).map((e) => e.time), [0.15, 0.775, 1.15]);
   const rhythm = h.events.filter((e) => e.kind === "rhythm").map((e) => e.time);
-  assert.deepEqual(rhythm, [0.05, 0.3625, 0.675, 0.8625, 1.05]);
+  assert.deepEqual(rhythm, [0.15, 0.4625, 0.775, 0.9625, 1.15]);
   for (const head of [1, 2]) {
     const times = h.events.filter((e) => e.kind === "step" && e.head === head).map((e) => e.time);
     assert.ok(rhythm.every((time) => times.includes(time)));
@@ -154,11 +154,25 @@ test("mixed sub-beat loops follow global swing and live tempo changes without ph
   h.state.settings.bpm = 60;
   h.state.settings.swing = 0;
   h.advance(16);
-  for (const time of [2.003125, 3.003125]) {
+  for (const time of [2.103125, 3.103125]) {
     const parts = h.events.filter((e) => Math.abs(e.time - time) < 1e-9);
     assert.equal(parts.filter((e) => e.kind === "step").length, 3);
     assert.equal(parts.filter((e) => e.kind === "rhythm").length, 1);
   }
+});
+
+test("a 100 ms interaction delay does not shift fast notes or the shared rhythm", () => {
+  const h = harness({ heads: [0], settings: { bpm: 240, beatsPerChord: 0.125, metronomeBeat: "eighth" } });
+  h.controller.start();
+  h.advance(1, 100);
+  h.advance(15);
+  const steps = h.events.filter((e) => e.kind === "step");
+  const rhythm = h.events.filter((e) => e.kind === "rhythm");
+  assert.equal(steps.length, 17);
+  assert.equal(rhythm.length, 5);
+  const start = steps[0].time;
+  steps.forEach((event, i) => assert.ok(Math.abs(event.time - (start + i * 0.03125)) < 1e-9));
+  rhythm.forEach((event, i) => assert.ok(Math.abs(event.time - (start + i * 0.125)) < 1e-9));
 });
 
 test("a long scheduler stall rebases every part together without a catch-up burst", () => {

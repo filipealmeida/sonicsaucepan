@@ -148,7 +148,7 @@ test("live voicing changes apply at the next unscheduled bass beat and chord bou
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__voicingMidi = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
-  await page.clock.runFor(60);
+  await page.clock.runFor(160);
   const notes = () => page.evaluate(() => window.__voicingMidi.filter((data) => data[0] === 144 || data[0] === 145).map((data) => data.slice(0, 2)));
   expect(await notes()).toEqual([[144, 60], [144, 64], [144, 67], [144, 72], [145, 36]]);
   const trigger = page.locator(".transport").getByRole("button", { name: "Voicing" });
@@ -212,7 +212,7 @@ test("parallel arpeggios retain scheduled notes and adopt voicing at their own b
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__voicingMidi = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
-  await page.clock.runFor(60);
+  await page.clock.runFor(160);
   const notes = () => page.evaluate(() => window.__voicingMidi.filter((data) => data[0] === 144 || data[0] === 145).map((data) => data.slice(0, 2)));
   expect(await notes()).toEqual([[144, 60], [145, 36], [144, 62], [145, 38]]);
   await page.locator(".transport").getByRole("button", { name: "Voicing" }).click();

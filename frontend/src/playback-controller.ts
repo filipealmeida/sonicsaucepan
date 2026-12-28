@@ -18,7 +18,9 @@ type PlaybackControllerOptions = {
 
 export function createPlaybackController(options: PlaybackControllerOptions) {
   const ticksPerBeat = 8;
-  const audioLeadMs = 50;
+  // UI work and timers share the main thread; leave enough time for ordinary
+  // mobile interactions before the audio render thread needs the next event.
+  const audioLeadMs = 150;
   let playing = false;
   let timerId: number | null = null;
   let tick = 0;
