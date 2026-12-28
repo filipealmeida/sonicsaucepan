@@ -34,10 +34,10 @@ test("loop-only play button highlights playback and clears when paused", async (
   await expect(play).not.toHaveClass(/playing/);
   await play.click();
   await expect(play).toHaveClass(/playing/);
-  await expect(play).toHaveAttribute("aria-label", "Pause loop");
+  await expect(play).toHaveAttribute("aria-label", "Pause playback from Your Loop controls");
   await play.click();
   await expect(play).not.toHaveClass(/playing/);
-  await expect(play).toHaveAttribute("aria-label", "Play loop");
+  await expect(play).toHaveAttribute("aria-label", "Start loop from Your Loop controls");
 });
 
 test("optional panel help defaults off and persists without hiding controls", async ({ page }) => {

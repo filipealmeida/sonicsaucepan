@@ -37,7 +37,7 @@ function harness({ heads = [0, 1], settings = {}, workMs = 0, prepareAudio = tru
     sendTimedNotes: (notes, _channel, _duration, _velocity, _label, time) => events.push({ kind: "rhythm", notes, time }),
   });
   const controller = createPlaybackController({
-    getState: () => state, isEditing: () => true, prepareAudio: () => prepareAudio,
+    getState: () => state, prepareAudio: () => prepareAudio,
     onStart: () => {}, onStop: () => {}, updatePlayingSteps: () => {},
     performStep: (track, startTime) => {
       events.push({ kind: "step", head: track.headId, step: track.stepCount, time: startTime });

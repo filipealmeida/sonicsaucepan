@@ -77,7 +77,7 @@ export function buildAppMenuPanel(state: AppState, styles: ChordStyle[]): string
           <details class="app-help"><summary>Help</summary>
             <h3>Graph</h3><p>Pan and zoom the canvas. In Edit mode, + copies the selected chord, Remove deletes it, and Fit shows the loop. Tap the selected chord to change it.</p>
             <h3>Views</h3><p>The view control cycles through Graph, Loop only, and Editor. Escape exits full view.</p>
-            <h3>Loop / Play chords</h3><p>Edit mode loops the graph. Parallel loops play simultaneously. Play chords pauses looping; tap or keyboard-select a chord to hear it and see its notes without changing the progression.</p>
+            <h3>Loop / Play chords</h3><p>Parallel loops play simultaneously. In Play chords mode, tap or keyboard-select a chord to hear it over the loop and see its notes without changing the progression.</p>
             <h3>Key / tempo</h3><p>Use the tone and tempo controls to transpose and set BPM. Rhythm / timing contains time signature and timing controls.</p>
             <h3>Keyboard</h3><p>Open Keyboard controls beside the graph for the complete keyboard reference and accessible chord picker.</p>
             <h3>MIDI</h3><p>Use the MIDI header button to connect a port and choose channels. If MIDI is unavailable, local audio remains available.</p>

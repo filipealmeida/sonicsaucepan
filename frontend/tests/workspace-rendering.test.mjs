@@ -41,6 +41,41 @@ test("workspace rendering preserves empty-state controls, DOM IDs and panel slot
   assert.match(markup, /<section>settings panel<\/section>/);
 });
 
+test("Your Loop controls keep play in the same position in every view", () => {
+  const state = {
+    catalog: { families: [{ name: "Group", styleId: "original", chords: [{ full_name: "C" }] }] },
+    activeStyleId: "original", selectedFamilyIndex: 0, selectedChordIndex: 0,
+    graph: { nodes: {}, headId: -1, selectedNodeId: -1 }, chordPickerMode: "change",
+    savedLoopDraft: "loop", status: "", expandedNodeId: null, graphFullView: true, graphLoopOnly: false,
+    settings: { midiPorts: [], midiEnabled: false, centralTone: "C", bpm: 96, timeSignature: "4/4", beatsPerChord: 4 },
+  };
+  const view = {
+    auditionNotes: [], midiBackendActive: false, platformStatuses: [], storageMarkup: "",
+    loopModeEdit: true, tonePopoverOpen: false, graphKeyboardOpen: false, progressionOpen: true,
+    chordNotesOpen: false, performPlaying: false, performTracks: {}, canUndo: false, canRedo: false,
+    voicingOpen: false,
+    panels: { debug: "", settings: "", appMenu: "", perform: "", nodeTiming: "", savedLoops: "" },
+  };
+
+  const fullViewMarkup = buildWorkspaceMarkup(state, view);
+  assert.match(fullViewMarkup, /<footer class="transport"[^>]*>[\s\S]*data-focus-key="play"/);
+  assert.match(fullViewMarkup, /data-focus-key="graph-play"/);
+  assert.equal([...fullViewMarkup.matchAll(/data-action="perform"/g)].length, 2);
+
+  state.graphLoopOnly = true;
+  const fullestViewMarkup = buildWorkspaceMarkup(state, view);
+  assert.match(fullestViewMarkup, /data-focus-key="graph-play"/);
+  assert.match(fullestViewMarkup, /<footer class="transport"[^>]*>[\s\S]*data-focus-key="play"/);
+  assert.equal([...fullestViewMarkup.matchAll(/data-action="perform"/g)].length, 2);
+
+  state.graphFullView = false;
+  state.graphLoopOnly = false;
+  const editorMarkup = buildWorkspaceMarkup(state, view);
+  assert.match(editorMarkup, /data-focus-key="play"/);
+  assert.match(editorMarkup, /data-focus-key="graph-play"/);
+  assert.equal([...editorMarkup.matchAll(/data-action="perform"/g)].length, 2);
+});
+
 test("workspace marks the selected chord's loop and step and explains simultaneous loops", () => {
   const first = { id: 0, type: "chord-selection", chordName: "C", nextId: 1 };
   const selected = { id: 1, type: "chord-selection", chordName: "G", nextId: 0 };

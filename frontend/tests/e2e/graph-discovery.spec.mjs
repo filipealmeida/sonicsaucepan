@@ -19,7 +19,11 @@ test("graph tools are icon-only with optional guidance", async ({ page }) => {
   const tools = page.getByRole("group", { name: "Graph view controls" });
   for (const button of await tools.locator("button").all()) {
     await expect(button).toHaveAttribute("title", /.+/);
-    await expect(button).toHaveText("");
+    if (await button.getAttribute("data-focus-key") === "graph-play") {
+      await expect(button.locator("svg")).toBeVisible();
+    } else {
+      await expect(button).toHaveText("");
+    }
     const box = await button.boundingBox();
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
@@ -86,7 +90,7 @@ test("touch journey keeps controls discoverable and preserves the loop across vi
     .toBeLessThanOrEqual((await tools.boundingBox()).y);
   await expect(page.locator(".graph-control-help")).toBeHidden();
   await page.getByRole("button", { name: "Show graph help" }).tap();
-  await expect(page.locator(".graph-control-help")).toHaveText("Play chords pauses looping. + copies the selected chord.");
+  await expect(page.locator(".graph-control-help")).toHaveText("Play chords lets you play over the loop. + copies the selected chord.");
   for (const control of [
     page.locator(".canvas-empty-add"),
     page.locator("[data-action='loop-mode']"), page.getByRole("button", { name: "Fit loop" }),
@@ -119,12 +123,14 @@ test("touch journey keeps controls discoverable and preserves the loop across vi
   await expect(page.locator(".step-chip")).toHaveCount(1);
   await page.getByRole("button", { name: "Undo graph edit" }).tap();
   await expect.poll(() => graph(page)).toEqual(before);
+  const graphPlay = page.locator("[data-focus-key='graph-play']");
 
-  await page.getByRole("button", { name: "Play loop" }).tap();
+  await graphPlay.tap();
   await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
   await page.locator("[data-action='loop-mode']").tap();
-  await expect(page.locator(".graph-control-help")).toContainText("Loop paused");
-  await expect(page.getByRole("button", { name: /Loop playback unavailable/ })).toBeDisabled();
+  await expect(page.locator(".graph-control-help")).toContainText("over the loop");
+  await expect(graphPlay).toBeEnabled();
+  await expect(graphPlay).toHaveAttribute("aria-label", "Pause playback from Your Loop controls");
   await page.locator(".graph-keyboard summary").tap();
   const sounds = await page.evaluate(() => window.__discoverySounds);
   await page.locator("[data-graph-node]").first().tap();
@@ -134,15 +140,14 @@ test("touch journey keeps controls discoverable and preserves the loop across vi
   await expect(page.locator(".step-chip.selected")).toContainText(name);
   expect(await graph(page)).toEqual(before);
 
-  await page.getByRole("button", { name: "Play loop" }).tap();
   await page.getByRole("button", { name: "Full view", exact: true }).tap();
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(graphPlay).toBeVisible();
   await page.getByRole("button", { name: "Loop only view" }).tap();
   await page.getByRole("button", { name: "Exit full view" }).tap();
   await expect(page.locator(".step-chip")).toHaveCount(2);
   await page.getByRole("button", { name: "Full view", exact: true }).tap();
   await page.getByRole("button", { name: "Loop only view" }).tap();
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(graphPlay).toBeVisible();
   await expect(page.getByRole("button", { name: "Open loop editor" })).toHaveCount(0);
   await page.getByRole("button", { name: "Exit full view" }).tap();
   await expect(page.locator(".step-chip")).toHaveCount(2);
@@ -171,13 +176,14 @@ test("keyboard-only first loop uses the graph alternative and returns from each 
   await keyboardActivate(page, page.locator(".graph-keyboard summary"));
   await keyboardActivate(page, page.locator("[data-action='loop-mode']"));
   expect(await graph(page)).toEqual(before);
-  await keyboardActivate(page, page.getByRole("button", { name: "Play loop" }));
+  const graphPlay = page.locator("[data-focus-key='graph-play']");
+  await keyboardActivate(page, graphPlay);
   await page.keyboard.press("Escape");
   await expect(page.locator(".step-chip.selected")).toContainText(name);
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(graphPlay).toBeVisible();
   await keyboardActivate(page, page.getByRole("button", { name: "Full view", exact: true }));
   await keyboardActivate(page, page.getByRole("button", { name: "Loop only view" }));
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(graphPlay).toBeVisible();
   await expect(page.getByRole("button", { name: "Open loop editor" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.locator(".step-chip")).toHaveCount(2);

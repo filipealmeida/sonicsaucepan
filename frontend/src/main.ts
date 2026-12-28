@@ -668,7 +668,7 @@ function saveChordPanelPreferences(): void {
 
 function diagramNode(state: AppState): GraphNode | null {
   const selected = selectedGraphNode(state);
-  if (!selected || !playback.playing) return selected;
+  if (!selected || !playback.playing || !loopModeEdit) return selected;
   const group = progressionGroups(state.graph).find((nodes) => nodes.some((node) => node.id === selected.id));
   const track = group?.length ? playback.tracks[group[0].id] : undefined;
   return track?.cursorNodeId != null ? state.graph.nodes[track.cursorNodeId] ?? selected : selected;
@@ -890,7 +890,6 @@ const metronome = createMetronomeClock({
 const screenWakeLock = createScreenWakeLock(navigator.wakeLock);
 const playback = createPlaybackController({
   getState: () => store.getState(),
-  isEditing: () => loopModeEdit,
   prepareAudio: () => prepareAudioContext() !== null,
   audioTime: () => getAudioContext().currentTime,
   onStart: () => {

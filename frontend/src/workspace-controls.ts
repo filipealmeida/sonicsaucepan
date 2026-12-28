@@ -24,7 +24,7 @@ type WorkspaceControlsOptions = {
   priorEditSelectionId: () => number;
   setPriorEditSelectionId: (id: number) => void;
   findPickerChord: (state: AppState, node: AppState["graph"]["nodes"][number] | undefined) => { familyIndex: number; chordIndex: number } | null;
-  playback: { playing: boolean; stop: () => void; toggle: () => void };
+  playback: { playing: boolean; toggle: () => void };
   updateSettings: SettingsPatch;
   normalizeCentralTone: (value: unknown) => string;
   centralTones: readonly string[];
@@ -87,7 +87,6 @@ export function createWorkspaceControls(options: WorkspaceControlsOptions) {
       options.setLoopModeEdit(editing);
       if (!editing) {
         options.setPriorEditSelectionId(options.store.getState().graph.selectedNodeId);
-        options.playback.stop();
         options.store.setState({ expandedNodeId: null, chordFanVisible: false, status: "Play chords mode. Tap a chord to audition it." });
       } else {
         const state = options.store.getState();
@@ -98,7 +97,7 @@ export function createWorkspaceControls(options: WorkspaceControlsOptions) {
           graph: { ...state.graph, selectedNodeId: restoreId },
           selectedFamilyIndex: match?.familyIndex ?? state.selectedFamilyIndex,
           selectedChordIndex: match?.chordIndex ?? state.selectedChordIndex,
-          status: "Edit mode. Loop playback remains stopped.",
+          status: "Edit mode.",
         });
       }
       options.render();

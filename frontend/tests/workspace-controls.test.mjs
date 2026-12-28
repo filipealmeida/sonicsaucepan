@@ -97,7 +97,7 @@ test("the play/edit mode control remembers and restores the selected graph node"
   button.fire("click");
   assert.equal(app.editing(), false);
   assert.equal(app.priorSelection(), 7);
-  assert.equal(app.calls.stopped, 1);
+  assert.equal(app.calls.stopped, 0);
   assert.equal(app.patches.at(-1).status, "Play chords mode. Tap a chord to audition it.");
 
   button.fire("click");

@@ -4,7 +4,6 @@ import { currentPerformStepBeats, type PerformTrackState } from "./playback-step
 
 type PlaybackControllerOptions = {
   getState: () => AppState;
-  isEditing: () => boolean;
   prepareAudio: () => boolean;
   onStart: () => void;
   onStop: () => void;
@@ -96,7 +95,6 @@ export function createPlaybackController(options: PlaybackControllerOptions) {
   }
 
   function toggle(): void {
-    if (!options.isEditing()) return;
     const state = options.getState();
     if (playing) {
       stop();

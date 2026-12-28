@@ -272,18 +272,22 @@ for (const width of [360, 390, 1280]) {
   });
 }
 
-test("loop-only view keeps voicing and transport controls available", async ({ page }) => {
+test("Your Loop footer play stays available and fullest view keeps playback", async ({ page }) => {
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
+  await expect(page.locator(".transport")).toBeVisible();
+  await expect(page.locator(".transport [data-focus-key='play']")).toHaveAttribute("aria-label", "Play loop");
+  await expect(page.locator(".canvas-tools [data-focus-key='graph-play']")).toHaveAttribute("aria-label", "Start loop from Your Loop controls");
   await page.getByRole("button", { name: "Loop only view" }).click();
   const trigger = page.getByRole("button", { name: "Voicing" });
-  await page.getByRole("button", { name: "Play loop" }).click();
+  await page.locator(".canvas-tools [data-focus-key='graph-play']").click();
   await trigger.click();
   const panel = page.getByRole("dialog", { name: "Voicing", exact: true });
   await expect(panel).toBeVisible();
-  await expect(page.locator("[data-focus-key='graph-play']")).toHaveAttribute("aria-label", "Pause loop");
+  await expect(page.locator(".transport")).toBeHidden();
+  await expect(page.locator("[data-focus-key='graph-play']")).toHaveAttribute("aria-label", "Pause playback from Your Loop controls");
   await panel.getByRole("button", { name: "Close voicing" }).click();
-  await page.getByRole("button", { name: "Pause loop" }).click();
+  await page.locator(".canvas-tools [data-focus-key='graph-play']").click();
 });
 
 test("keyboard controls are collapsed and visually hidden on mobile, but keyboard accessible", async ({ page }, testInfo) => {
@@ -363,27 +367,35 @@ test("view control cycles through full, loop-only, and editor layouts", async ({
   const footer = page.locator(".transport");
   const editor = page.getByRole("region", { name: "Loop editor" });
   const canvas = page.locator(".webgl-stage");
+  const viewIcon = page.locator("[data-focus-key='full-view'] svg");
   await expect(header).toBeVisible();
   await expect(footer).toBeVisible();
   await expect(editor).toBeHidden();
   const fullHeight = (await canvas.boundingBox()).height;
+  const fullIcon = await viewIcon.innerHTML();
 
   await page.getByRole("button", { name: "Loop only view" }).click();
+  const loopOnlyIcon = await viewIcon.innerHTML();
+  expect(loopOnlyIcon).not.toBe(fullIcon);
   await expect(header).toBeHidden();
   await expect(footer).toBeHidden();
   await expect(editor).toBeHidden();
   await expect(canvas).toBeVisible();
   expect((await canvas.boundingBox()).height).toBeGreaterThan(fullHeight);
-  await page.getByRole("button", { name: "Play loop" }).click();
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
-  await page.getByRole("button", { name: "Pause loop" }).click();
+  const graphPlay = page.locator("[data-focus-key='graph-play']");
+  await graphPlay.click();
+  await expect(graphPlay).toHaveAttribute("aria-label", "Pause playback from Your Loop controls");
+  await graphPlay.click();
 
   await page.getByRole("button", { name: "Exit full view" }).click();
   await expect(header).toBeVisible();
   await expect(footer).toBeVisible();
   await expect(editor).toBeVisible();
+  const editorIcon = await viewIcon.innerHTML();
+  expect(new Set([fullIcon, loopOnlyIcon, editorIcon]).size).toBe(3);
   await page.getByRole("button", { name: "Full view", exact: true }).click();
   await expect(editor).toBeHidden();
+  expect(await viewIcon.innerHTML()).toBe(fullIcon);
   await page.getByRole("button", { name: "Loop only view" }).click();
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
@@ -398,7 +410,7 @@ test("loop-only view keeps playback errors visible", async ({ page }) => {
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
   await page.getByRole("button", { name: "Loop only view" }).click();
-  await page.getByRole("button", { name: "Play loop" }).click();
+  await page.locator("[data-focus-key='graph-play']").click();
   await expect(page.locator("[data-platform-status]")).toBeVisible();
   await expect(page.locator("[data-platform-status]")).toContainText("Audio unavailable");
 });
@@ -687,7 +699,7 @@ test("transposition history preserves custom chords and mixed parallel loops dur
   await expect(keyButton(page)).toContainText("Bb");
 });
 
-test("mode control pauses playback and blocks graph editing paths", async ({ page }) => {
+test("mode control preserves playback and blocks graph editing paths", async ({ page }) => {
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
   await page.getByRole("button", { name: /Copy .* after itself/ }).click();
@@ -703,7 +715,7 @@ test("mode control pauses playback and blocks graph editing paths", async ({ pag
   await expect(mode.locator("svg")).toBeVisible();
   await mode.click();
   await expect(mode).toHaveAttribute("aria-label", "Play chords mode; switch to Edit");
-  await expect(page.getByRole("button", { name: /Loop playback unavailable/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
   expect(await toolbar.locator("button").evaluateAll((buttons) => buttons.map((button) => button.dataset.focusKey))).toEqual(controls);
   await expect(toolbar.locator("[data-focus-key=graph-add]")).toBeDisabled();
   await expect(toolbar.locator("[data-focus-key=graph-remove]")).toBeDisabled();
@@ -724,12 +736,66 @@ test("mode control pauses playback and blocks graph editing paths", async ({ pag
   await page.keyboard.press("Shift+ArrowLeft");
   await page.keyboard.press("Space");
   await expect.poll(() => graph(page)).toEqual(before);
-  await expect(page.getByRole("button", { name: /Loop playback unavailable/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
   await mode.click();
-  await expect(page.getByRole("button", { name: "Play loop" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
   await expect(toolbar.locator("[data-focus-key=graph-add]")).toBeEnabled();
   await expect(toolbar.locator("[data-focus-key=graph-remove]")).toBeEnabled();
   await expect.poll(() => graph(page)).toEqual(before);
+});
+
+test("play chords mode layers node audio over a running loop and controls playback", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__chordStarts = [];
+    const frequencies = new WeakSet();
+    const createOscillator = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function (...args) {
+      const oscillator = createOscillator.apply(this, args);
+      frequencies.add(oscillator.frequency);
+      return oscillator;
+    };
+    const setValueAtTime = AudioParam.prototype.setValueAtTime;
+    AudioParam.prototype.setValueAtTime = function (value, time) {
+      if (frequencies.has(this)) window.__chordStarts.push(value);
+      return setValueAtTime.call(this, value, time);
+    };
+  });
+  await page.goto("/");
+  await page.locator(".canvas-empty-add").click();
+  await page.getByRole("button", { name: /Copy .* after itself/ }).click();
+  await page.evaluate(() => {
+    const key = "sonic-saucepan-session-graph-v1";
+    const graph = JSON.parse(localStorage.getItem(key));
+    const ids = Object.keys(graph.nodes).map(Number).sort((a, b) => a - b);
+    Object.assign(graph.nodes[ids[0]], { customChordEnabled: true, customChordRawInput: "C E G" });
+    Object.assign(graph.nodes[ids[1]], { customChordEnabled: true, customChordRawInput: "D F# A" });
+    localStorage.setItem(key, JSON.stringify(graph));
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Open app menu" }).click();
+  const menu = page.getByRole("dialog", { name: "App menu" });
+  await menu.getByLabel("Always Play Chords").uncheck();
+  await menu.getByRole("button", { name: "Close app menu" }).click();
+  const before = await graph(page);
+  await page.getByRole("button", { name: "Play loop" }).click();
+  await page.locator("[data-action=loop-mode]").click();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => { window.__chordStarts = []; });
+  await page.locator("[data-graph-node]").last().click();
+  await expect.poll(() => page.evaluate(() => window.__chordStarts.some((frequency) => Math.abs(frequency - 293.665) < 0.1))).toBe(true);
+  await expect(page.locator(".audition-hint")).toContainText("D – F# – A");
+  await expect(page.locator("[data-chord-notes-summary]")).toContainText("D – F# – A");
+  await expect.poll(() => page.evaluate(() => window.__chordStarts.some((frequency) => Math.abs(frequency - 261.626) < 0.1)), { timeout: 8000 }).toBe(true);
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
+  expect(await graph(page)).toEqual(before);
+  await page.getByRole("button", { name: "Pause loop" }).click();
+  await expect(page.getByRole("button", { name: "Play loop" })).toBeEnabled();
+  await page.getByRole("button", { name: "Play loop" }).click();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
+  await page.locator("[data-action=loop-mode]").click();
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeEnabled();
 });
 
 test("playing a node selects it and shows its notes in the graph and chord notes panel", async ({ page }, testInfo) => {

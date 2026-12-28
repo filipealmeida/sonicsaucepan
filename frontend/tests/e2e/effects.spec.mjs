@@ -310,7 +310,7 @@ test("filter cancellation, focus loss and loop-only transport are safe", async (
   await expect(latch).not.toBeChecked();
   await expect(low.locator("[data-filter-status]")).toHaveText("· Off");
   await latch.check();
-  await expect(play).toHaveAttribute("aria-label", "Pause loop");
+  await expect(play).toHaveAttribute("aria-label", "Pause playback from Your Loop controls");
   await expect(latch).toBeChecked();
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(latch).not.toBeChecked();
