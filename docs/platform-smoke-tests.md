@@ -50,12 +50,14 @@ on **both** Android variants; do not substitute debug for release.
 | ID | Targets | Action | Pass criterion / recovery | Evidence |
 | --- | --- | --- | --- | --- |
 | A1 | W, D/R | Fresh load without interaction, then add a chord and tap Play; pause/restart, change tempo, enable bass/metronome. | No unsolicited audio on load; user activation starts local playback. Chord/beat indicators and audio continue for two minutes without duplicate scheduling. Pause stops future notes (short synth release tails are normal). | Listening + indicators; browser tests verify oscillator scheduling, not sound. |
+| A3 | W, D/R | With MIDI disabled, play a multi-chord loop with bass. Open Voicing, change chord and bass independently while playing, and use Pause without closing the panel. Repeat with an arpeggio and a parallel loop. | Listen for changes at subsequent chord boundaries and bass pattern notes, with no restart or position reset; already scheduled arpeggio notes and sounding notes are unchanged. Loop and transport remain visible and operable. Save and reload the loop to verify values. | Physical listening; record audio route, device and result separately from MIDI. |
 | A2 | W, D/R | Deny/block audio activation or simulate missing Web Audio; interrupt/suspend the context during playback. | No false playing state. Visible header status includes the error and instructions to return, check output/volume and tap Play; reload if the context is closed. Error is visible in full view and not just the console. | Screenshot/status text; automated missing API and resume rejection. |
-| M1 | W | In a MIDI-capable browser on HTTPS/localhost, enable MIDI and accept permission; choose an output, play chord/bass/drums. Reload and reconnect. | Correct port/channels and note-on/off at the instrument; local audio still works. A reloaded page does not claim a live connection until reconnected. | MIDI monitor + listening; browser version/permission state. |
-| M2 | W | Deny MIDI permission; use browser without Web MIDI or a non-secure origin; enable with no outputs. | Actionable visible status identifies permission/support/no-port failure and reconnect steps. MIDI toggle is off; local Play remains usable. A denial does not trigger repeated permission requests; only incompatible options use the no-options fallback. | Automated API mocks plus real browser permission check. |
-| M3 | W, D/R | Disconnect selected MIDI output during playback; reconnect, reopen Key & MIDI, enable and select output. Force send/listener/discovery errors where possible. | No unhandled rejection or console-only failure; MIDI disabled with reconnect guidance, local playback remains available. On recovery the old MIDI error clears. Note-off/CC123 reaches an available instrument; assess stuck notes after unplug separately. | UI status + MIDI monitor; automated send failure/reconnect. |
+| M1 | W | In a MIDI-capable browser on HTTPS/localhost, explicitly opt in with the MIDI toggle or Connect / refresh outputs; accept permission, choose an output, play chord/bass/drums. Reload and explicitly reconnect. | Correct output/channels and note-on/off at the instrument; local audio still works. Opening the panel or reloading does not request permission or claim a live connection. | MIDI monitor + listening; browser version/permission state. |
+| M4 | W, D/R | Connect a real MIDI output and monitor its chord and bass channels. During a playing loop change both Voicing values; repeat with an arpeggio, parallel loops and extreme octave shifts. | Observe new note-on pitches at subsequent chord boundaries and bass pattern notes without a restart; already scheduled notes remain unchanged. The panel reports when MIDI range limits constrain a scheduled shift. | Physical instrument or MIDI monitor, port/transport and observed note-on values; simulated MIDI is not a substitute. |
+| M2 | W | Deny MIDI permission; use browser without Web MIDI or a non-secure origin; opt in with no outputs. | The MIDI dialog distinguishes denied, unavailable, and no outputs; keeps actionable recovery and local-audio guidance visible. A denial does not trigger another permission request until the user acts; only incompatible options use the no-options fallback. | Automated API simulations plus a real browser permission check. |
+| M3 | W, D/R | Disconnect selected MIDI output during playback; reconnect, then use Connect / refresh outputs in the MIDI dialog. Force send/listener/discovery errors where possible. | No unhandled rejection or console-only failure; the dialog keeps disconnected/error guidance and the selected output understandable. Refresh recovers; local playback remains available. Note-off/CC123 reaches an available instrument; assess stuck notes after unplug separately. | Dialog state + MIDI monitor; automated API simulation for state transitions, physical output check separately. |
 | N1 | D/R | Enable MIDI on device without MIDI feature or with no attached output. | Native bridge is registered; unsupported/no-output is actionable, not a Web MIDI permission prompt. Local audio remains usable. | Android UI status; native `isSupported`/`listOutputs` results in debug. |
-| N2 | D/R | Attach USB MIDI via OTG (and virtual MIDI app if available); enable, select port, play, detach/reattach. | Native output discovery and hotplug work; chord, drums, bass use configured channels. No stuck notes after pause/background. If no output is initially present, attach then explicitly reconnect. | Physical-device MIDI monitor; emulator alone insufficient. |
+| N2 | D/R | **Manual physical-device check:** attach USB MIDI via OTG (and virtual MIDI app if available); opt in, select output, play, detach/reattach, then refresh. | Native output discovery and hotplug work; chord, drums, bass use configured channels. No stuck notes after pause/background. If no output is initially present, attach then explicitly reconnect. | Physical-device MIDI monitor; emulator or simulation alone is insufficient. |
 | L1 | W, D/R | Play, switch tab / press Home or open another Android activity for 30 seconds, return. | Scheduling stops and audio suspends; MIDI CC123 sent when connected. Visible “Playback paused in background” status; no automatic restart or catch-up burst. Tap Play restores playback from loop heads once. | MIDI/audio observation + status; web visibility test and native Home test. |
 | L2 | D/R | Rotate five times; background/foreground three times; Back out and relaunch. Force-stop **only the test app**, then relaunch. | No crash/duplicate scheduler/listener; saved graph/settings retained. Recreated process starts paused; reconnect MIDI explicitly. Back/relaunch does not promise an in-memory cursor. | UI, filtered logcat, saved graph. |
 | L3 | D/R | On disposable Android devices with backup enabled, save a named loop, perform a cloud backup/restore and a device-to-device transfer separately, then open the restored app. | Neither transfer restores the saved loop or settings. Existing backups made by older app versions are not deleted by this change. | Record OS/device, backup and transfer method, and restored app state; do not use personal data. |
@@ -65,6 +67,81 @@ on **both** Android variants; do not substitute debug for release.
 | B1 | W | Run typecheck and production build, serve the built `dist`, repeat A1/M2/L1. | No TypeScript/bundler/import failures; production assets load (not just Vite dev). | Build log + production smoke. |
 | B2 | D/R | Sync and build debug APK, release APK and release AAB; install each APK and launch offline. | Java/SDK/resources/plugin registration compile; packaged local assets render. Both installed variants launch. Unsigned release compilation alone is **build-only**, not deployability. | Build log + installation/launch evidence. |
 | B3 | W, D/R | Load assets, disable network, then add a chord and play. For web, also serve production assets under a nested path. | No external font or other network dependency for the loaded workspace; playback schedules and edits persist locally. Relative assets load under the nested path and in Capacitor. Web offline reload is not guaranteed. | Production browser tests plus offline device run; audible output requires listening. |
+| G1 | W, D/R | Leave a settled graph idle, then edit/drag a node, pan/zoom, resize, and start/stop playback. Repeat with reduced motion, including enabling it during a pulse. | Idle graph schedules no further animation frames. Edits, gestures, resize and playback indicators wake rendering; forces, viewport motion, pulses and edge transitions finish before it sleeps again. Reduced motion suppresses forces/pulses/edge motion and applies viewport changes immediately. Decorative node float advances only on demanded frames, not as an idle animation. | Deterministic fake-frame unit tests cover scheduling; browser/device observation verifies actual gestures and rendering. |
+| AX1 | W | Using only Tab, Shift+Tab, Enter, Escape, and the graph keyboard controls, create a first chord and start/stop its loop. Open a dialog from the keyboard. | The task completes without pointer input; keyboard focus is visibly outlined and follows the expected order. The dialog has an accessible name, traps focus, closes with Escape, and returns focus to its trigger. | Playwright desktop/mobile Chromium. |
+| AX2 | W | Trigger an unsupported-MIDI status and change the browser preference to reduced motion at runtime. | The updated status is exposed with `role="status"` (polite live announcement); app transitions are removed under reduced motion. | Playwright checks browser semantics and computed styles; status uses a controlled Web MIDI simulation. |
+
+### Accessibility manual checklist
+
+Run on current stable desktop Chrome with NVDA on Windows (required); also
+run Chrome with TalkBack on Android when validating the Android target. Repeat
+in every other browser version the release supports. Record browser, OS,
+screen-reader/version, revision, date, and results. Start with a fresh app
+session and at least two chords in the loop. For the long-device-name check,
+connect a MIDI output with a long reported name if available; do not substitute
+a mock for the manual run.
+
+| Check | Setup and action | Expected spoken and visible result |
+| --- | --- | --- |
+| Keyboard-only path | Starting with an empty loop, use Tab/Shift+Tab and Enter to add a chord and reach Play/Pause. Open **Keyboard controls** and try `[ / ]` to cycle nodes, `C` to copy, Delete/Backspace to remove, arrows to pan, Shift+arrows to move a node, `F` to fit, `+ / −` to zoom, `O` to open the picker, and `D` to open chord details. | Complete the task without pointer input. Focus is visibly outlined and never lost. The open disclosure explains the keys; node, group, and chord choices can be reached and activated with the keyboard. |
+| Graph and picker comprehension | With NVDA active, navigate to the canvas, then open its **Keyboard controls** disclosure. Move through **Graph nodes**, open the picker, choose a **Chord groups** button, then choose a chord. | Canvas is identified as the chord graph and directs the user to keyboard controls. Node buttons speak loop and step, chord name, loop-head/muted information when applicable, and selected state (`pressed`). Picker groups and chord choices have group names; choices expose their chord names and pressed/selected state. The chosen chord is visibly reflected on the node/step and in the current selection. |
+| Long names and playback state | Use the longest chord name available in the active catalog (or a saved loop containing one). If a MIDI output with a long name is available, open MIDI settings and navigate to its port option. Start the loop, then select a different node while playback continues. | Full chord and device names remain understandable when spoken and are available without relying on clipped visual text. Selection and play position remain distinct: the selected node/step is marked selected/pressed; the currently playing step has a separate visible playing indicator and its node name announces “playing.” No node is announced as playing solely because it is selected. |
+| Status announcements | Keep **Keyboard controls** open; select a node and open/close the picker. If the test browser/device has no usable MIDI output, enable MIDI and observe the resulting status. | A concise status such as the selected chord, picker prompt, or actionable MIDI/no-output message is visibly updated and spoken once as a status, not mistaken for a control. MIDI failure explains that local audio remains available; do not require a MIDI announcement when the feature is unavailable to test. |
+| Modal focus and restoration | Open **App menu** from its trigger, Tab and Shift+Tab to traverse the dialog, then Escape. Repeat with **Chord details** opened from a selected graph node using `D`; close with Escape or its close button. | Screen reader announces each dialog's name and dialog role. Opening places focus inside; Tab and Shift+Tab stay within the modal, with visible focus. Closing hides it and restores focus to the opening control (including the graph node for chord details). |
+| Reduced motion | Enable the OS reduced-motion preference before launch, exercise the graph and open/close a dialog, then toggle the preference while the app remains open and repeat. | Decorative transitions, node/edge motion, and animated viewport movement are suppressed or immediate under reduced motion. Controls, selection, picker, and playback remain operable; playback state is not described as proof that sound is audible. |
+
+Mark each check **PASS / FAIL / BLOCKED / NOT RUN**. PASS requires every
+applicable expectation in that row, in the actual app with the named assistive
+technology. FAIL requires a repeatable defect and evidence (steps, spoken
+output/observation, browser/OS versions). BLOCKED requires the missing
+prerequisite, an owner, and a retest condition; unavailable screen-reader
+access or a needed MIDI device blocks that check and is not a PASS. Record
+NOT RUN separately rather than implying success.
+
+Known limitations: the animated graph canvas does not expose each drawn node
+as an individual semantic object; use the **Keyboard controls** disclosure's
+HTML node and picker buttons for the accessible graph interaction. Browser and
+screen-reader speech varies by version and settings, and device names depend
+on connected hardware. The Playwright checks verify selected DOM semantics,
+keyboard behavior, and CSS in Chromium; they do not validate actual speech or
+the whole user experience. Automated or manual spot checks alone do not
+establish WCAG conformance.
+
+### Audit record: 2026-12-28
+
+Revision: `2d22631` with the current uncommitted changes. Automated checks
+use desktop/mobile Chromium and simulated MIDI/storage failures; CSS zoom is
+not a substitute for browser zoom or a mobile keyboard. The keyboard and
+layout regressions cover selected journeys and controls, not every surface,
+contrast combination, safe-area inset, or assistive-technology announcement.
+
+| Manual check | Result | Owner and retest condition |
+| --- | --- | --- |
+| VoiceOver journey | BLOCKED: not run in this environment. | Release tester: run the full create, edit, play, voice, save and recovery journey with VoiceOver on a supported device. |
+| TalkBack journey | BLOCKED: not run in this environment. | Android tester: repeat the journey with TalkBack on a physical Android device. |
+| Actual touch, safe areas and keyboard | BLOCKED: no physical-device interaction performed. | Device tester: check portrait, landscape, cutouts, scrolling and keyboard occlusion on iOS web and Android. |
+| Audible audio | BLOCKED: no listening performed. | Audio tester: listen to chord, bass and metronome playback on device routes. |
+| Physical MIDI | BLOCKED: no instrument or MIDI monitor tested. | MIDI tester: exercise connection, voicing, disconnection and recovery with a physical output. |
+
+### Physical-device-only checks
+
+Automated AudioContext, oscillator-scheduling, Web MIDI, and visibility tests
+are simulations; they do not prove sound, routing, peripheral interoperability,
+or native lifecycle behavior. Keep these separate and mark unavailable
+hardware **BLOCKED** with an owner/retest condition:
+
+- **Audible output (A1):** listen on the device speaker and a wired/USB route;
+  verify the chord, bass, and metronome are audible at safe volume.
+- **Audio interruption (R2):** trigger a real OS interruption during playback;
+  verify the app pauses/reports recovery and requires explicit restart.
+- **Bluetooth routing (R2):** connect, switch, and disconnect a physical
+  Bluetooth audio route during playback; verify route changes and latency.
+- **Android lifecycle (L1/L2):** use Home/return, rotate, and relaunch on an
+  Android device; confirm pause, no automatic restart, and retained edits.
+- **USB MIDI (N2):** attach/detach a physical USB MIDI transport and verify
+  port discovery, configured channels, note-off, and recovery on an instrument
+  or MIDI monitor. This is manual hardware validation; mocked Web MIDI or
+  native bridge tests must not be reported as USB-device verification.
 
 ## Automated gates
 
@@ -82,8 +159,15 @@ npm run test:e2e:production
 `tests/e2e/platform-smoke.spec.mjs` exercises missing Web Audio, rejected
 activation, MIDI unsupported/denied/no-output, options fallback, send errors,
 reconnect, visible full-view status and background/foreground behavior in
-desktop/mobile Chromium. These are controlled API failures, not device tests.
-Existing journeys cover successful oscillator scheduling with parallel loops.
+desktop/mobile Chromium. Every mocked AudioContext or Web MIDI case is named
+`SIMULATION:` in the test report. These controlled API failures and oscillator
+schedule counts are not evidence of audible output, real MIDI hardware, audio
+interruption, Bluetooth routing, or Android lifecycle behavior. The
+`tests/e2e/accessibility.spec.mjs` tests keyboard task completion, visible
+focus/order, named-dialog dismissal/focus restoration, status semantics, and
+reduced-motion CSS on desktop/mobile Chromium. Both specs are included in the
+existing production Playwright CI gate; no duplicate CI job is needed.
+Existing journeys cover simulated oscillator scheduling with parallel loops.
 `test:e2e:production` builds/typechecks first and serves the production assets
 instead of the dev server. CI runs the browser journeys against this target.
 `loading-offline.spec.mjs` verifies offline interaction after load, external
@@ -103,13 +187,16 @@ This runs typecheck, builds/syncs web assets, reapplies the existing Capacitor
 Java compatibility patch, then invokes the wrapper once for `assembleDebug
 assembleRelease bundleRelease`. Failures propagate as a nonzero exit status.
 CI's Android build job installs the SDK/JDK and uploads APKs/AAB. CI does not
-exercise an Android device. Release outputs are unsigned without configured
-signing; do not add signing secrets to source or logs.
+exercise an Android device; those validation artifacts are unsigned. The
+tag-triggered `.github/workflows/android-release.yml` signs and attaches an
+APK to a GitHub Release when its signing secrets are configured (see the
+README's GitHub Android release instructions). Do not commit signing secrets
+or the keystore.
 
 Build artifacts:
 
-- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.2-debug.apk`
-- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.2.apk`
+- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.3-debug.apk`
+- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.3.apk`
 - `android/app/build/outputs/bundle/release/app-release.aab`
 
 Names can change with `versionName`; consult `output-metadata.json`.
@@ -121,7 +208,7 @@ for every operation when more than one device is attached. For an emulator,
 start an existing AVD and wait for `getprop sys.boot_completed` to return `1`.
 
 ```bash
-adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.2-debug.apk
+adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.3-debug.apk
 adb -s SERIAL shell am start -n com.sonicsaucepan.app.debug/com.sonicsaucepan.app.MainActivity
 ```
 
@@ -140,6 +227,7 @@ of enabling WebView debugging. Logs supplement, never replace, actionable UI.
 
 - [ ] Record revision/environment and build variant for every matrix result.
 - [ ] `npm test`, browser journeys, `check:build`, `check:android` pass.
+- [ ] Focused AX1/AX2 browser checks pass; complete the accessibility manual checklist.
 - [ ] Serve production web assets and verify A1/M2/L1.
 - [ ] Install and launch both debug and test-signed release on a device/emulator.
 - [ ] Complete A1/A2/M1-M3/N1-N2/L1-L2/S1/R1-R2 where applicable.
@@ -170,6 +258,9 @@ CI uses Node 22/JDK 21; the newly added CI job has not yet run remotely.
 | Manual browser permission dialogs, rotation, timed screen dimming and two-minute listening | NOT RUN; controlled browser failures and explicit emulator lock/unlock do not replace these matrix rows. |
 | Physical USB MIDI, speaker/headphones/Bluetooth listening | BLOCKED: no physical test device/peripherals; release tester must complete N2/R1/R2 and audible A1. |
 | Native iOS | N/A: unsupported, no project. |
+
+Separate Android 15/API 35 emulator run evidence for 2026-12-27 is
+recorded in `test-results/android-device-smoke-2026-12-27.md`.
 
 Loading/offline audit (2026-12-26, working tree): production Chromium desktop
 and mobile passed offline-after-load interaction, startup/storage failure and

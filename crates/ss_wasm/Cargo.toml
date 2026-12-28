@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+description = "WebAssembly bindings for Sonic Saucepan's chord progression and graph APIs."
+repository = "https://github.com/filipealmeida/sonicsaucepan"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -93,7 +93,7 @@ test("custom chord editing and sound updates preserve the open modal and focus",
   await start(page);
   await page.getByRole("button", { name: "Edit selected chord" }).click();
   const details = page.getByRole("dialog", { name: "Chord details" });
-  await details.getByText("Advanced · custom notes & loop start").click();
+  await details.getByText("Advanced · custom chord & loop start").click();
   await details.getByLabel("Chord Source").selectOption("custom");
   const input = details.getByLabel("Custom Notes");
   await input.fill("C E G Bb");
@@ -118,6 +118,7 @@ test("custom chord editing and sound updates preserve the open modal and focus",
   await keyTempo(page).getByRole("button", { name: "Close key and tempo" }).click();
   await page.getByRole("button", { name: "Pause loop" }).click();
   await page.reload();
+  await expect(page.getByRole("button", { name: "Open app menu" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Edit selected chord" }).click();
   await expect(details.getByLabel("Custom Notes")).toHaveValue("C E G Bb");
@@ -138,6 +139,7 @@ test("legacy saved loops and active styles survive save, load and reload", async
   await expect(steps(page)).toHaveCount(1);
   await expect(steps(page).first()).toContainText("C");
   await page.reload();
+  await expect(page.getByRole("button", { name: "Open app menu" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(steps(page).first()).toContainText("C");
   const legacyNode = (await graph(page)).nodes[0];
@@ -157,8 +159,8 @@ test("legacy saved loops and active styles survive save, load and reload", async
   await page.locator("[data-chord-index]").first().click();
   await expect(steps(page).first()).toContainText("Cmaj7");
   await page.getByRole("button", { name: "Loops", exact: true }).click();
-  await page.getByLabel("Loop Name").fill("Jazz loop");
-  await page.getByRole("button", { name: "Save Current State" }).click();
+  await page.getByLabel("Copy name").fill("Jazz loop");
+  await page.getByRole("button", { name: "Save a copy" }).click();
   expect((await stored(page, LOOPS))[0].activeStyleId).toBe("jazz");
   await page.reload();
   await openMenu(page);
@@ -166,7 +168,12 @@ test("legacy saved loops and active styles survive save, load and reload", async
   await menu(page).getByLabel("Chord style").selectOption("original");
   await closeMenu(page);
   await page.getByRole("button", { name: "Loops", exact: true }).click();
-  await page.getByRole("button", { name: /Jazz loop/ }).click();
+  await page.getByRole("button", { name: /Load loop Jazz loop/ }).click();
+  const decision = page.getByRole("dialog", { name: /Unsaved changes before loading another loop/ });
+  await expect(decision).toBeVisible();
+  await decision.getByRole("button", { name: "Discard and continue" }).click();
+  await expect(decision).toBeHidden();
+  await expect.poll(async () => (await stored(page, VIEW)).activeStyleId).toBe("jazz");
   await expect(steps(page).first()).toContainText("Cmaj7");
   await page.reload();
   await openMenu(page);
@@ -189,9 +196,9 @@ test("unavailable style stays explicit while existing chords still play", async 
   await expect(menu(page).getByLabel("Chord style")).toHaveValue("missing-style");
   await expect(menu(page).getByRole("option", { name: "Unavailable: missing-style" })).toBeAttached();
   await closeMenu(page);
-  await page.locator(".sound-button").click();
+  await page.locator('[data-focus-key="sound"]').click();
   await page.getByRole("dialog", { name: "Sound" }).getByRole("button", { name: "Bass on" }).click();
-  await page.getByRole("dialog", { name: "Sound" }).getByRole("button", { name: "Close perform options" }).click();
+  await page.getByRole("dialog", { name: "Sound" }).getByRole("button", { name: "Close Sound" }).click();
   expect((await graph(page)).nodes[0].chordId).toBe(original.chordId);
   const before = await page.evaluate(() => window.__oscillatorStarts);
   await page.getByRole("button", { name: "Play loop" }).click();

@@ -9,7 +9,7 @@ async function enterApp(page) {
 
 for (const modal of [
   { button: ".midi-button", name: "MIDI", kind: "settings", close: "Close settings" },
-  { button: "[data-focus-key=graph-sound]", name: "Sound", kind: "sound", close: "Close perform options" },
+  { button: "[data-focus-key=graph-sound]", name: "Sound", kind: "sound", close: "Close Sound" },
   { button: "[data-action=saved-loops]", name: "Saved loops", kind: "loops", close: "Close saved loops" },
 ]) {
   test(`${modal.name} follows Back, Forward and the close button`, async ({ page }) => {
@@ -67,19 +67,52 @@ test("loading and clearing a loop remove the active modal history entry", async 
   await enterApp(page);
   await page.locator(".canvas-empty-add").click();
   await page.locator("[data-action=saved-loops]").click();
-  await page.getByLabel("Loop Name").fill("History test");
-  await page.getByRole("button", { name: "Save Current State" }).click();
-  await page.getByRole("button", { name: /History test/ }).click();
+  await page.getByLabel("Loop name").fill("History test");
+  await page.getByRole("button", { name: "Save new loop" }).click();
+  await page.getByRole("dialog", { name: "Saved loops" }).getByRole("button", { name: "Close saved loops" }).click();
+  await page.getByRole("button", { name: /Copy .* after itself/ }).click();
+  await page.locator("[data-action=saved-loops]").click();
+  await page.getByRole("button", { name: /Load loop History test/ }).click();
+  await page.getByRole("dialog", { name: /Unsaved changes before loading another loop/ })
+    .getByRole("button", { name: "Discard and continue" }).click();
   await expect(page.getByRole("dialog", { name: "Saved loops" })).toBeHidden();
   await expect.poll(() => marker(page)).toBeNull();
 
-  await page.locator("[data-action=saved-loops]").click();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Clear Workspace" }).click();
+  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.getByText("Loop actions", { exact: true }).click();
+  await page.getByRole("button", { name: "Clear workspace" }).click();
+  const clearDecision = page.locator("dialog.unsaved-changes-dialog");
+  await expect(clearDecision).toBeVisible();
+  await expect(clearDecision).toContainText("Saved loops will not be deleted.");
+  const discardClear = clearDecision.getByRole("button", { name: "Discard and continue" });
+  if (await discardClear.count()) await discardClear.click();
+  else await clearDecision.getByRole("button", { name: "Clear workspace" }).click();
   await expect(page.getByRole("dialog", { name: "Saved loops" })).toBeHidden();
   await expect.poll(() => marker(page)).toBeNull();
   await page.goBack();
   await expect(page).toHaveURL("/?previous=1");
+});
+
+test("Back cancels an unsaved decision before closing the saved-loops panel", async ({ page }) => {
+  await enterApp(page);
+  await page.locator(".canvas-empty-add").click();
+  await page.locator("[data-action=saved-loops]").click();
+  await page.getByLabel("Loop name").fill("Back test");
+  await page.getByRole("button", { name: "Save new loop" }).click();
+  await page.getByRole("dialog", { name: "Saved loops" }).getByRole("button", { name: "Close saved loops" }).click();
+  await page.getByRole("button", { name: /Copy .* after itself/ }).click();
+  await page.locator("[data-action=saved-loops]").click();
+  await page.getByRole("button", { name: /Load loop Back test/ }).click();
+  const decision = page.locator("dialog.unsaved-changes-dialog");
+  await expect(decision).toBeVisible();
+
+  await page.goBack();
+  await expect(decision).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Saved loops" })).toBeHidden();
+  await expect(page.locator(".step-chip")).toHaveCount(2);
+  await page.goForward();
+  await expect(page.getByRole("dialog", { name: "Saved loops" })).toBeVisible();
+  await expect(page.locator(".step-chip")).toHaveCount(2);
 });
 
 test("reload does not restore a stale modal history entry", async ({ page }) => {
@@ -116,7 +149,7 @@ test("changing the chord in details is retained by Forward", async ({ page }) =>
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Copy .* after itself/ }).click();
   await page.getByRole("button", { name: "Edit selected chord" }).click();
-  const select = page.getByLabel("Editing chord");
+  const select = page.getByRole("combobox", { name: "Chord", exact: true });
   const firstValue = await select.locator("option").first().getAttribute("value");
   await select.selectOption(firstValue);
   await page.goBack();

@@ -1,5 +1,8 @@
-import type { AppSettings, GraphNode, LoopGraph, PersistedInteractionState, SavedLoopRecord } from "./app-state";
+import type { AppSettings, GraphNode, LoopGraph, PersistedInteractionState, SavedLoopRecord, VoicingSettings } from "./app-state";
 import type { ChordCatalog } from "./chord-catalog";
+import { nextAvailableNodeId } from "./loop-graph";
+import { effectRackFromLegacy } from "./effects";
+import { DEFAULT_BASS_VOICING, DEFAULT_CHORD_VOICING } from "./chord-playback";
 
 type Report = (message: string) => void;
 type ObjectValue = Record<string, unknown>;
@@ -26,6 +29,16 @@ const range = (min: number, max: number, integer = false) => (value: unknown): v
 const choice = <T extends string>(values: readonly T[]) => (value: unknown): value is T =>
   string(value) && values.some((option) => option === value);
 
+function sanitizeVoicing(value: unknown, fallback: VoicingSettings, maxPointer: number, label: string, report: Report): VoicingSettings {
+  if (value !== undefined && !object(value)) report(`Invalid ${label}; restored its default.`);
+  const source = object(value) ? value : {};
+  return {
+    mode: field(source, "mode", fallback.mode, choice(["octave", "note"]), report),
+    octaves: field(source, "octaves", fallback.octaves, range(-10, 10, true), report),
+    pointer: field(source, "pointer", fallback.pointer, range(0, maxPointer, true), report),
+  };
+}
+
 export function sanitizeSettings(value: unknown, defaults: AppSettings, report: Report): AppSettings {
   if (!object(value)) {
     report("Settings were invalid or missing; restored defaults.");
@@ -43,12 +56,27 @@ export function sanitizeSettings(value: unknown, defaults: AppSettings, report: 
   result.timeSignature = field(value, "timeSignature", defaults.timeSignature, choice(["4/4", "3/4", "6/8"]), report);
   result.waveform = field(value, "waveform", defaults.waveform, choice(["sine", "square", "sawtooth", "triangle"]), report);
   result.effects = field(value, "effects", defaults.effects, choice(["none", "delay", "chorus"]), report);
+  const rackDefaults = effectRackFromLegacy(result.effects);
+  if (value.effectRack !== undefined && !object(value.effectRack)) report("Invalid effectRack; restored legacy effects.");
+  const rack = object(value.effectRack) ? value.effectRack : {};
+  result.effectRack = {
+    chorusEnabled: field(rack, "chorusEnabled", rackDefaults.chorusEnabled, boolean, report),
+    chorusDepth: field(rack, "chorusDepth", rackDefaults.chorusDepth, range(0, 30), report),
+    delayEnabled: field(rack, "delayEnabled", rackDefaults.delayEnabled, boolean, report),
+    delayTime: field(rack, "delayTime", rackDefaults.delayTime, range(20, 1000), report),
+    delayFeedback: field(rack, "delayFeedback", rackDefaults.delayFeedback, range(0, 80), report),
+    delayMix: field(rack, "delayMix", rackDefaults.delayMix, range(0, 100), report),
+  };
   result.bassPreset = field(value, "bassPreset", defaults.bassPreset, choice(["off", "root", "root-octave", "root-fifth", "oom-pah", "stride"]), report);
+  result.chordPlaybackStyle = field(value, "chordPlaybackStyle", defaults.chordPlaybackStyle, choice(["block", "arpeggio"]), report);
+  result.chordVoicing = sanitizeVoicing(value.chordVoicing, defaults.chordVoicing ?? DEFAULT_CHORD_VOICING, 116, "chord voicing", report);
+  result.bassVoicing = sanitizeVoicing(value.bassVoicing, defaults.bassVoicing ?? DEFAULT_BASS_VOICING, 104, "bass voicing", report);
   result.metronomeBeat = field(value, "metronomeBeat", defaults.metronomeBeat, choice(["quarter", "eighth"]), report);
   result.metronomeSound = field(value, "metronomeSound", defaults.metronomeSound, choice(["click", "backbeat", "four-on-floor", "half-time", "funk", "latin"]), report);
   result.midiPortId = field(value, "midiPortId", defaults.midiPortId, string, report);
   result.midiChannel = field(value, "midiChannel", defaults.midiChannel, range(1, 16, true), report);
   result.progressionMidiChannel = field(value, "progressionMidiChannel", result.midiChannel, range(1, 16, true), report);
+  result.performMidiChannel = field(value, "performMidiChannel", defaults.performMidiChannel, range(1, 16, true), report);
   result.drumsMidiChannel = field(value, "drumsMidiChannel", defaults.drumsMidiChannel, range(1, 16, true), report);
   result.bassMidiChannel = field(value, "bassMidiChannel", defaults.bassMidiChannel, range(1, 16, true), report);
   return result;
@@ -60,6 +88,7 @@ export function sanitizeGraph(value: unknown, catalog: ChordCatalog, report: Rep
     return null;
   }
   const nodes: Record<number, GraphNode> = {};
+  const rawLinks = new Map<number, unknown>();
   const chordIds = new Set(catalog.families.flatMap((family) => family.chords.map((chord) => chord.id)));
   for (const [key, raw] of Object.entries(value.nodes)) {
     const id = Number(key);
@@ -71,8 +100,9 @@ export function sanitizeGraph(value: unknown, catalog: ChordCatalog, report: Rep
     const node: GraphNode = {
       id, type: field(raw, "type", "chord-selection", choice(["chord-selection"]), report),
       chordName: raw.chordName,
-      nextId: field(raw, "nextId", id, nodeId, report),
+      nextId: id,
     };
+    rawLinks.set(id, raw.nextId);
     if (raw.chordId !== undefined) {
       if (string(raw.chordId) && raw.chordId.length > 0) {
         node.chordId = raw.chordId;
@@ -90,41 +120,87 @@ export function sanitizeGraph(value: unknown, catalog: ChordCatalog, report: Rep
     node.customChordRawInput = field(raw, "customChordRawInput", "", string, report);
     nodes[id] = node;
   }
-  const ids = Object.keys(nodes).map(Number);
+  const ids = Object.keys(nodes).map(Number).sort((a, b) => a - b);
   if (!ids.length && Object.keys(value.nodes).length) {
     report("No valid graph nodes remained.");
     return null;
   }
-  for (const node of Object.values(nodes)) {
-    if (nodes[node.nextId]) continue;
-    report(`Repaired broken link on node ${node.id}.`);
+  const predecessor = new Map<number, number>();
+  const broken: number[] = [];
+  for (const id of ids) {
+    const next = rawLinks.get(id);
+    if (!nodeId(next) || !nodes[next]) {
+      broken.push(id);
+      continue;
+    }
+    if (predecessor.has(next)) {
+      report("Graph has ambiguous overlapping links; could not restore it.");
+      return null;
+    }
+    nodes[id].nextId = next;
+    predecessor.set(next, id);
+  }
+  for (const id of broken) {
+    report(`Repaired broken link on node ${id}.`);
     const seen = new Set<number>();
-    let next = node.nextId;
-    while (!nodes[next] && !seen.has(next)) {
+    let next = rawLinks.get(id);
+    while (nodeId(next) && !nodes[next] && !seen.has(next)) {
       seen.add(next);
       const raw = value.nodes[String(next)];
-      if (!object(raw) || !nodeId(raw.nextId)) break;
+      if (!object(raw)) break;
       next = raw.nextId;
     }
-    node.nextId = nodes[next] ? next : node.id;
+    if (nodeId(next) && nodes[next] && !predecessor.has(next)) {
+      nodes[id].nextId = next;
+      predecessor.set(next, id);
+    } else {
+      let start = id;
+      while (predecessor.has(start)) start = predecessor.get(start)!;
+      nodes[id].nextId = start;
+      predecessor.set(start, id);
+    }
+  }
+  const cycleByNode = new Map<number, number>();
+  for (const id of ids) {
+    if (cycleByNode.has(id)) continue;
+    let cursor = id;
+    do {
+      cycleByNode.set(cursor, id);
+      cursor = nodes[cursor].nextId;
+    } while (cursor !== id);
   }
   const heads: number[] = [];
+  const headCycles = new Set<number>();
   if (value.headIds !== undefined && !Array.isArray(value.headIds)) report("Invalid graph heads; repaired from headId.");
-  for (const head of [...(Array.isArray(value.headIds) ? value.headIds : []), value.headId]) {
+  const candidates = Array.isArray(value.headIds) ? [...value.headIds] : [];
+  if (value.headId !== candidates[0]) candidates.push(value.headId);
+  for (const head of candidates) {
     if (head === undefined || head === -1 && !ids.length) continue;
     if (!nodeId(head) || !nodes[head]) {
       report("Invalid graph head; removed.");
-    } else if (!heads.includes(head)) heads.push(head);
+    } else if (headCycles.has(cycleByNode.get(head)!)) {
+      report("Duplicate graph head; removed.");
+    } else {
+      heads.push(head);
+      headCycles.add(cycleByNode.get(head)!);
+    }
   }
-  if (!heads.length && ids.length) {
-    heads.push(ids[0]);
-    report("Missing graph head; restored first valid node.");
+  for (const id of ids) {
+    const cycle = cycleByNode.get(id)!;
+    if (!headCycles.has(cycle)) {
+      heads.push(id);
+      headCycles.add(cycle);
+      report("Missing graph head; restored a disconnected loop.");
+    }
   }
   const headId = heads[0] ?? -1;
   const selectedNodeId = nodeId(value.selectedNodeId) && nodes[value.selectedNodeId] ? value.selectedNodeId : headId;
   if (value.selectedNodeId !== undefined && value.selectedNodeId !== selectedNodeId) report("Invalid selected node; restored graph head.");
-  const minimumNext = ids.reduce((max, id) => Math.max(max, id + 1), 0);
-  const nextNodeId = field(value, "nextNodeId", minimumNext, (v): v is number => nodeId(v) && v >= minimumNext, report);
+  const maxId = ids.length ? ids[ids.length - 1] : -1;
+  const minimumNext = maxId === Number.MAX_SAFE_INTEGER - 1 ? 0 : maxId + 1;
+  const fallbackNext = nextAvailableNodeId(nodes, minimumNext);
+  const nextNodeId = field(value, "nextNodeId", fallbackNext,
+    (v): v is number => nodeId(v) && !nodes[v], report);
   return { headId, headIds: heads, selectedNodeId, nextNodeId, nodes };
 }
 
@@ -223,7 +299,7 @@ export function sanitizeSavedLoops(value: unknown, defaults: AppSettings, catalo
       sceneZoom: interaction.sceneZoom ?? 1,
       scenePan: point(raw.scenePan, report),
       nodeOffsets: Object.fromEntries(Object.entries(interaction.nodeOffsets ?? {}).map(([id, offset]) => [id, { x: offset.x ?? 0, y: offset.y ?? 0 }])),
-      updatedAt: field(raw, "updatedAt", "", (v): v is string => string(v) && Number.isFinite(Date.parse(v)), report),
+      updatedAt: field(raw, "updatedAt", "", (v): v is string => string(v) && (v === "" || Number.isFinite(Date.parse(v))), report),
     });
     ids.add(raw.id);
   }

@@ -12,7 +12,7 @@ async function enableMidi(page) {
 
 const status = (page) => page.locator("[data-platform-status]");
 
-test("missing Web Audio is actionable in full view", async ({ page }) => {
+test("SIMULATION: missing Web Audio is actionable in full view", async ({ page }) => {
   await page.addInitScript(() => {
     window.AudioContext = undefined;
     window.webkitAudioContext = undefined;
@@ -25,7 +25,7 @@ test("missing Web Audio is actionable in full view", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Play loop" })).toBeVisible();
 });
 
-test("audio activation rejection pauses playback and reports recovery", async ({ page }) => {
+test("SIMULATION: audio activation rejection pauses playback and reports recovery", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(AudioContext.prototype, "state", { get: () => "suspended" });
     AudioContext.prototype.resume = () => Promise.reject(new DOMException("Activation denied", "NotAllowedError"));
@@ -36,7 +36,7 @@ test("audio activation rejection pauses playback and reports recovery", async ({
   await expect(page.getByRole("button", { name: "Play loop" })).toBeVisible();
 });
 
-test("audio interruption pauses with visible recovery status", async ({ page }) => {
+test("SIMULATION: suspending AudioContext pauses with visible recovery status", async ({ page }) => {
   await page.addInitScript(() => {
     const Audio = window.AudioContext;
     window.AudioContext = class extends Audio {
@@ -58,7 +58,7 @@ test("audio interruption pauses with visible recovery status", async ({ page }) 
 });
 
 for (const mode of ["unsupported", "denied", "empty"]) {
-  test(`Web MIDI ${mode} leaves local playback available`, async ({ page }) => {
+  test(`SIMULATION: Web MIDI ${mode} leaves local playback available`, async ({ page }) => {
     await page.addInitScript((mode) => {
       window.__midiRequests = 0;
       Object.defineProperty(navigator, "requestMIDIAccess", {
@@ -72,7 +72,7 @@ for (const mode of ["unsupported", "denied", "empty"]) {
     }, mode);
     await addChord(page);
     await enableMidi(page);
-    await expect(status(page)).toContainText(mode === "empty" ? "No MIDI outputs" : mode === "denied" ? "Permission denied" : "Web MIDI unavailable");
+    await expect(status(page)).toContainText(mode === "empty" ? "No MIDI outputs" : mode === "denied" ? "permission denied" : "Web MIDI unavailable");
     await expect(status(page)).toContainText("Local audio remains available");
     await expect(page.locator("[data-setting=midi-enabled]")).not.toBeChecked();
     if (mode === "denied") expect(await page.evaluate(() => window.__midiRequests)).toBe(1);
@@ -83,7 +83,7 @@ for (const mode of ["unsupported", "denied", "empty"]) {
   });
 }
 
-test("MIDI options fallback, send failure and reconnect update visible status", async ({ page }) => {
+test("SIMULATION: MIDI options fallback, send failure and reconnect update visible status", async ({ page }) => {
   await page.addInitScript(() => {
     window.__midiRequests = 0;
     window.__failMidiSend = true;
@@ -114,7 +114,7 @@ test("MIDI options fallback, send failure and reconnect update visible status", 
   await expect(status(page)).toBeHidden();
 });
 
-test("MIDI discovery errors are visible rather than unhandled rejections", async ({ page }) => {
+test("SIMULATION: MIDI discovery errors are visible rather than unhandled rejections", async ({ page }) => {
   await page.addInitScript(() => {
     window.__midiAccess = {
       outputs: new Map([["test", { id: "test", name: "Test instrument", send() {} }]]),
@@ -133,7 +133,40 @@ test("MIDI discovery errors are visible rather than unhandled rejections", async
   await expect(page.locator("[data-setting=midi-enabled]")).not.toBeChecked();
 });
 
-test("background pauses audio and requires explicit foreground playback", async ({ page }) => {
+test("SIMULATION: MIDI output disconnect and reconnect update the dialog state", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__midiAccess = {
+      outputs: new Map([["test", { id: "test", name: "Test instrument", send() {} }]]),
+      onstatechange: null,
+    };
+    Object.defineProperty(navigator, "requestMIDIAccess", {
+      value: async () => window.__midiAccess,
+    });
+  });
+  await page.goto("/");
+  await page.locator(".midi-button").click();
+  const dialog = page.getByRole("dialog", { name: "MIDI" });
+  await dialog.locator("[data-setting=midi-enabled]").click();
+  await expect(dialog.locator("[data-midi-connection-status]")).toContainText("MIDI connected");
+  await expect(dialog.locator("[data-midi-selected-output]")).toContainText("Test instrument");
+
+  await page.evaluate(() => {
+    window.__midiAccess.outputs.clear();
+    window.__midiAccess.onstatechange();
+  });
+  await expect(dialog.locator("[data-midi-connection-status]")).toContainText("MIDI output disconnected");
+  await expect(dialog.locator("[data-midi-connection-status]")).toContainText("Refresh outputs");
+  await expect(dialog.locator("[data-setting=midi-enabled]")).not.toBeChecked();
+
+  await page.evaluate(() => {
+    window.__midiAccess.outputs.set("test", { id: "test", name: "Test instrument", send() {} });
+  });
+  await dialog.getByRole("button", { name: "Connect / refresh outputs" }).click();
+  await expect(dialog.locator("[data-midi-connection-status]")).toContainText("MIDI connected");
+  await expect(dialog.locator("[data-setting=midi-enabled]")).toBeChecked();
+});
+
+test("SIMULATION: browser visibility pauses scheduled audio and requires explicit restart", async ({ page }) => {
   await page.addInitScript(() => {
     window.__starts = 0;
     const start = OscillatorNode.prototype.start;

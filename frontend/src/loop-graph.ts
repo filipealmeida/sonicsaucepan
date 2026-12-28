@@ -30,6 +30,19 @@ export function createEmptyGraph(nextNodeId = 0): LoopGraph {
   return { headId: -1, headIds: [], selectedNodeId: -1, nextNodeId, nodes: {} };
 }
 
+export function nextAvailableNodeId(nodes: Record<number, GraphNode>, start: number): number {
+  let id = start;
+  while (nodes[id]) {
+    id = id === Number.MAX_SAFE_INTEGER - 1 ? 0 : id + 1;
+    if (id === start) throw new Error("No graph node IDs available.");
+  }
+  return id;
+}
+
+export function nextNodeIdAfter(nodes: Record<number, GraphNode>, id: number): number {
+  return nextAvailableNodeId(nodes, id === Number.MAX_SAFE_INTEGER - 1 ? 0 : id + 1);
+}
+
 export function graphHeadIds(graph: LoopGraph): number[] {
   const heads: number[] = [];
   const seen = new Set<number>();
@@ -186,7 +199,7 @@ export function addAfterSelected(graph: LoopGraph, chordName: string): LoopGraph
   const nextGraph: LoopGraph = {
     ...graph,
     selectedNodeId: newId,
-    nextNodeId: newId + 1,
+    nextNodeId: nextNodeIdAfter({ ...graph.nodes, [newId]: selected }, newId),
     nodes: {
       ...graph.nodes,
       [selected.id]: { ...selected, nextId: newId },

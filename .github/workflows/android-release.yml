@@ -1,0 +1,95 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches Android version
+        run: |
+          app_version="$(sed -nE 's/^[[:space:]]*versionName "([^"]+)".*/\1/p' android/app/build.gradle | head -n 1)"
+          if [ -z "$app_version" ] || [ "$GITHUB_REF_NAME" != "v$app_version" ]; then
+            echo "Tag $GITHUB_REF_NAME must match Android versionName (v${app_version:-not-found})." >&2
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        working-directory: .
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test and typecheck frontend
+        run: npm test && npm run typecheck
+
+      - name: Build signed release APK
+        env:
+          ANDROID_SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+          SONIC_SAUCEPAN_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          SONIC_SAUCEPAN_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          SONIC_SAUCEPAN_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_SIGNING_KEYSTORE_BASE64" ] \
+            || [ -z "$SONIC_SAUCEPAN_RELEASE_STORE_PASSWORD" ] \
+            || [ -z "$SONIC_SAUCEPAN_RELEASE_KEY_ALIAS" ] \
+            || [ -z "$SONIC_SAUCEPAN_RELEASE_KEY_PASSWORD" ]; then
+            echo "Configure all Android signing secrets before publishing a release." >&2
+            exit 1
+          fi
+
+          keystore_path="$RUNNER_TEMP/sonic-saucepan-release.jks"
+          printf '%s' "$ANDROID_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          export SONIC_SAUCEPAN_RELEASE_STORE_FILE="$keystore_path"
+
+          npm run android:sync
+          cd android
+          ./gradlew --no-daemon assembleRelease
+
+          mkdir -p "$RUNNER_TEMP/android-release"
+          cp app/build/outputs/apk/release/sonic-saucepan-release-*.apk \
+            "$RUNNER_TEMP/android-release/sonic-saucepan-${GITHUB_REF_NAME}.apk"
+
+      - name: Publish APK to GitHub Release
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk_path="$RUNNER_TEMP/android-release/sonic-saucepan-${GITHUB_REF_NAME}.apk"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$apk_path" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk_path" \
+              --title "Sonic Saucepan $GITHUB_REF_NAME" \
+              --generate-notes \
+              --verify-tag
+          fi

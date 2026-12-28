@@ -20,7 +20,7 @@ test("WASM resolve APIs match the v1 interval fixtures", () => {
 });
 
 test("WASM catalog validation uses the Rust catalog schema", () => {
-  const json = JSON.stringify({ families: [{ name: "test", chords: [cases[2].rust.chord] }] });
+  const json = JSON.stringify({ families: [{ name: "test", chords: [cases[0].rust.chord] }] });
   assert.equal(wasm.validate_chord_catalog(json), undefined);
   assert.deepEqual(wasm.validate_chord_catalog_enveloped(json), {
     api_version: "1.0.0", payload: { family_count: 1 },

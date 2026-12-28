@@ -82,7 +82,11 @@ export type SavedLoopRecord = {
     layerWidth: number;
     waveform: WaveformOption;
     effects: EffectOption;
+    effectRack: EffectRack;
+    chordPlaybackStyle?: ChordPlaybackStyle;
     bassPreset: BassPresetOption;
+    chordVoicing?: VoicingSettings;
+    bassVoicing?: VoicingSettings;
     bassEnabled?: boolean;
     metronomeEnabled?: boolean;
     metronomeBeat?: MetronomeBeatOption;
@@ -91,6 +95,7 @@ export type SavedLoopRecord = {
     midiPortId: string;
     midiChannel: number;
     progressionMidiChannel?: number;
+    performMidiChannel?: number;
     drumsMidiChannel?: number;
     bassMidiChannel?: number;
     debugFooterEnabled: boolean;
@@ -118,6 +123,7 @@ export type AppState = {
   debugInput: string;
   debugLogs: string[];
   status: string;
+  midiConnection: MidiConnection;
   chordPickerMode: "change" | "add-layer";
 };
 
@@ -127,7 +133,24 @@ export type TimeSignatureOption = "4/4" | "3/4" | "6/8";
 
 export type EffectOption = "none" | "delay" | "chorus";
 
+export type ChordPlaybackStyle = "block" | "arpeggio";
+
+export type EffectRack = {
+  chorusEnabled: boolean;
+  chorusDepth: number;
+  delayEnabled: boolean;
+  delayTime: number;
+  delayFeedback: number;
+  delayMix: number;
+};
+
 export type BassPresetOption = "off" | "root" | "root-octave" | "root-fifth" | "oom-pah" | "stride";
+
+export type VoicingSettings = {
+  mode: "octave" | "note";
+  octaves: number;
+  pointer: number;
+};
 
 export type MetronomeBeatOption = "quarter" | "eighth";
 
@@ -136,6 +159,20 @@ export type MetronomeSoundOption = "click" | "backbeat" | "four-on-floor" | "hal
 export type MidiPortOption = {
   id: string;
   name: string;
+};
+
+export type MidiConnectionStatus =
+  | "off"
+  | "permission-pending"
+  | "permission-denied"
+  | "unavailable"
+  | "no-outputs"
+  | "disconnected"
+  | "connected";
+
+export type MidiConnection = {
+  status: MidiConnectionStatus;
+  message: string;
 };
 
 export type AppSettings = {
@@ -157,7 +194,11 @@ export type AppSettings = {
   layerWidth: number;
   waveform: WaveformOption;
   effects: EffectOption;
+  effectRack: EffectRack;
+  chordPlaybackStyle: ChordPlaybackStyle;
   bassPreset: BassPresetOption;
+  chordVoicing: VoicingSettings;
+  bassVoicing: VoicingSettings;
   bassEnabled: boolean;
   metronomeEnabled: boolean;
   metronomeBeat: MetronomeBeatOption;
@@ -166,6 +207,7 @@ export type AppSettings = {
   midiPortId: string;
   midiChannel: number;
   progressionMidiChannel: number;
+  performMidiChannel: number;
   drumsMidiChannel: number;
   bassMidiChannel: number;
   midiPorts: MidiPortOption[];
