@@ -320,24 +320,22 @@ export function buildSavedLoopsPanel(state: AppState, storageMarkup: string, has
           ${storageMarkup}
           ${saveError}
           <div class="saved-loop-context">
-            <p><strong>Current workspace:</strong> ${selectedLoop ? `based on saved loop "${escapeHtml(selectedLoop.name)}"` : "not yet saved as a loop"}.</p>
-            <p><strong>Changes:</strong> ${hasUnsavedChanges ? "Unsaved changes" : selectedLoop ? "Matches the last saved or loaded state" : "No changes yet"}.</p>
+            <p><strong>Current:</strong> ${selectedLoop ? escapeHtml(selectedLoop.name) : "New loop"} · ${hasUnsavedChanges ? "Unsaved changes" : selectedLoop ? "Saved" : "Not yet saved"}</p>
           </div>
-          <p class="panel-intro context-help">A saved loop includes its chords, layout, tempo, sound and effects, chord and bass voicing, metronome and MIDI settings.</p>
-          ${selectedLoop ? `<p class="panel-intro">Save changes replaces the contents of "${escapeHtml(selectedLoop.name)}" after confirmation. Save a copy creates a separate loop using the name below, leaving "${escapeHtml(selectedLoop.name)}" unchanged. The copy becomes the current saved loop.</p>` : `<p class="panel-intro">Save a new loop using the name below. Existing saved loops are never replaced by name.</p>`}
           <label class="settings-field">
             <span>${selectedLoop ? "Copy name" : "Loop name"}</span>
             <input type="text" value="${escapeAttr(state.savedLoopDraft)}" placeholder="Type loop name" data-saved-loop-input="name" />
           </label>
-          <p class="panel-intro context-help">Names must be unique, ignoring case. Leave the name blank to generate one.</p>
           <div class="saved-loop-actions">
             ${selectedLoop ? `<button class="saved-loop-save-btn" data-saved-loops-action="save" data-focus-key="saved-loop-save" type="button">Save changes to ${escapeHtml(selectedLoop.name)}</button>` : ""}
             <button class="saved-loop-save-btn" data-saved-loops-action="copy" data-focus-key="saved-loop-copy" type="button">${selectedLoop ? "Save a copy" : "Save new loop"}</button>
           </div>
           <div class="saved-loop-list-wrap">
-            <span class="saved-loop-label" id="saved-loops-list-label">Saved loops</span>
-            <p class="panel-intro context-help">Load a loop to replace the current workspace. Unsaved changes are protected before loading.</p>
-            <ol class="saved-loop-list" aria-labelledby="saved-loops-list-label" start="${pageStart + 1}">${rows || `<li class="saved-loop-empty">No saved loops yet. Save your workspace above to return to it later.</li>`}</ol>
+            <div class="saved-loop-list-header">
+              <span class="saved-loop-label" id="saved-loops-list-label">Saved loops</span>
+              <button class="saved-loop-reset-btn" data-saved-loops-action="new" type="button">New loop</button>
+            </div>
+            <ol class="saved-loop-list" aria-labelledby="saved-loops-list-label" start="${pageStart + 1}">${rows || `<li class="saved-loop-empty">No saved loops yet.</li>`}</ol>
           </div>
           ${pageCount > 1 ? `<nav class="saved-loop-pages" aria-label="Saved loops pages">
             ${Array.from({ length: pageCount }, (_, index) => {
@@ -346,6 +344,12 @@ export function buildSavedLoopsPanel(state: AppState, storageMarkup: string, has
             }).join("")}
           </nav>` : ""}
           <div class="saved-loop-index" role="status">${state.savedLoops.length ? `Showing ${pageStart + 1}–${pageStart + pageLoops.length} of ` : ""}${state.savedLoops.length} saved loop${state.savedLoops.length === 1 ? "" : "s"}${pageCount > 1 ? ` · page ${page + 1} of ${pageCount}` : ""}</div>
+          <details class="saved-loop-help">
+            <summary>About saving loops</summary>
+            <p>Loops include chords, layout, tempo, sound and effects, voicing, metronome and MIDI settings.</p>
+            <p>Save changes replaces the current saved loop after confirmation. Save a copy creates a separate loop and makes it current. Names must be unique, ignoring case; leave the name blank to generate one.</p>
+            <p>Loading or starting a new loop replaces the workspace. You can save unsaved changes first.</p>
+          </details>
         </div>
       </section>
     </div>

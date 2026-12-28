@@ -1,6 +1,34 @@
 import { expect, test } from "@playwright/test";
 import { installPlaybackClock } from "./playback-clock.mjs";
 
+test("guitar and triad diagrams mark the played note with a coloured circle", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".canvas-empty-add").click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /CHORD NOTES/ }).click();
+  const notes = page.locator("[data-chord-notes-body]");
+
+  for (const view of ["Guitar", "Triads"]) {
+    await notes.getByRole("button", { name: view, exact: true }).click();
+    const diagram = notes.locator(".guitar-diagram");
+    const fret = diagram.getByRole("button", { name: "Play F2 on string 6, fret 1" });
+    const open = diagram.getByRole("button", { name: "Play E2 on string 6, open" });
+    await expect(fret.locator(".guitar-played-marker")).toBeHidden();
+    await fret.click();
+    await expect(fret.locator(".guitar-played-marker")).toBeVisible();
+    await expect(fret.locator(".guitar-played-marker text")).toHaveText("F");
+    await expect(fret.locator(".guitar-played-marker circle")).toHaveCSS("fill", "rgb(255, 214, 140)");
+    await open.locator(".guitar-string-hit").first().click();
+    await expect(fret.locator(".guitar-played-marker")).toBeHidden();
+    await expect(open.locator(".guitar-played-marker text")).toHaveText("E");
+    await expect(open.locator(".guitar-played-marker")).toBeVisible();
+    await fret.focus();
+    await page.keyboard.press("Enter");
+    await expect(fret).toHaveClass(/is-selected/);
+    await expect(open).not.toHaveClass(/is-selected/);
+  }
+});
+
 test("chord notes distinguish playback, suggestions and printable shapes across loops", async ({ page }) => {
   await installPlaybackClock(page, "__chordNotes");
   await page.addInitScript(() => {

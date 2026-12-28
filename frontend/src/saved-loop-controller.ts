@@ -88,15 +88,18 @@ export function createSavedLoopController({
       || currentLoopStateSignature(state) !== activeSavedLoopSignature;
   }
 
-  async function clearWorkspace(): Promise<void> {
+  async function clearWorkspace(startNewLoop = false): Promise<void> {
     let state = store.getState();
-    if (graphSequence(state.graph).length === 0) return;
+    const hasChords = graphSequence(state.graph).length > 0;
+    if (!startNewLoop && !hasChords) return;
     const changed = hasUnsavedChanges(state);
-    const choice = await chooseUnsavedChanges("clear", changed, changed ? saveTargetLoopName(state) : null, undefined, currentSavedLoopDraftValue(state).trim());
-    if (choice === "cancel") return;
-    if (choice === "save") {
-      if (!saveCurrentLoopState()) return;
-      state = store.getState();
+    if (hasChords || changed) {
+      const choice = await chooseUnsavedChanges("clear", changed, changed ? saveTargetLoopName(state) : null, undefined, currentSavedLoopDraftValue(state).trim());
+      if (choice === "cancel") return;
+      if (choice === "save") {
+        if (!saveCurrentLoopState()) return;
+        state = store.getState();
+      }
     }
 
     stopPlayback();
@@ -336,6 +339,10 @@ export function createSavedLoopController({
       saveCurrentLoopState("copy");
     });
 
+    shell.querySelector<HTMLButtonElement>("button[data-saved-loops-action='new']")?.addEventListener("click", () => {
+      void clearWorkspace(true);
+    });
+
     shell.querySelectorAll<HTMLButtonElement>("button[data-saved-loop-id]").forEach((button) => {
       button.addEventListener("click", () => {
         const loopId = button.dataset.savedLoopId ?? "";
@@ -362,7 +369,7 @@ export function createSavedLoopController({
   }
 
   return {
-    clearWorkspace, save: saveCurrentLoopState, load: loadSavedLoopState, open: openSavedLoopsPanel, bind: bindSavedLoopsPanel,
+    clearWorkspace: () => clearWorkspace(), save: saveCurrentLoopState, load: loadSavedLoopState, open: openSavedLoopsPanel, bind: bindSavedLoopsPanel,
     hasUnsavedChanges,
     get restoreNameFocus() { return restoreSavedLoopNameFocus; },
     set restoreNameFocus(value: boolean) { restoreSavedLoopNameFocus = value; },

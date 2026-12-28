@@ -58,7 +58,8 @@ export function guitarDiagram(shape: GuitarShape, notes: number[], names: string
       const hit = offset === 0
         ? `<rect x="${x - 13.5}" y="10" width="27" height="34" class="guitar-string-hit"/><rect x="${x - 13.5}" y="204" width="27" height="31" class="guitar-string-hit"/>`
         : `<rect x="${x - 13.5}" y="${44 + (offset - 1) * 32}" width="27" height="32" class="guitar-string-hit"/>`;
-      return `<g class="guitar-playable-string" role="button" tabindex="0" data-play-midi="${positionMidi}" aria-label="Play ${escapeAttr(label)} on string ${6 - index}, ${position === 0 ? "open" : `fret ${position}`}" data-focus-key="guitar-note-${index}-${position}">${hit}</g>`;
+      const markerY = offset === 0 ? 27 : 44 + (offset - 0.5) * 32;
+      return `<g class="guitar-playable-string" role="button" tabindex="0" data-play-midi="${positionMidi}" aria-label="Play ${escapeAttr(label)} on string ${6 - index}, ${position === 0 ? "open" : `fret ${position}`}" data-focus-key="guitar-note-${index}-${position}">${hit}<g class="guitar-played-marker" aria-hidden="true"><circle cx="${x}" cy="${markerY}" r="10"/><text x="${x}" y="${markerY + 4}" class="guitar-note">${escapeHtml(positionName)}</text></g></g>`;
     }).join("");
     return `<line x1="${x}" y1="44" x2="${x}" y2="204" class="guitar-string"/>
       <text x="${x}" y="32" class="guitar-marker">${marker}</text>
@@ -74,15 +75,22 @@ export function guitarDiagram(shape: GuitarShape, notes: number[], names: string
 }
 
 export function bindDiagramPlayback(container: ParentNode, playMidiNote: (midi: number) => void): void {
-  container.querySelectorAll<HTMLElement>("[data-play-midi]").forEach((control) => {
+  container.querySelectorAll<HTMLElement | SVGElement>("[data-play-midi]").forEach((control) => {
     const play = () => {
       const midi = Number(control.dataset.playMidi);
-      if (Number.isInteger(midi) && midi >= 0 && midi <= 127) playMidiNote(midi);
+      if (Number.isInteger(midi) && midi >= 0 && midi <= 127) {
+        const diagram = control.closest(".guitar-diagram");
+        if (diagram) {
+          diagram.querySelector(".guitar-playable-string.is-selected")?.classList.remove("is-selected");
+          control.classList.add("is-selected");
+        }
+        playMidiNote(midi);
+      }
     };
     control.addEventListener("click", play);
     if (control.getAttribute("role") === "button") {
       control.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!("key" in event) || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
         play();
       });

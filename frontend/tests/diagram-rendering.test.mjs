@@ -58,12 +58,14 @@ test("diagram controls play their MIDI pitch on click and guitar keys", () => {
   const handlers = {};
   const control = {
     dataset: { playMidi: "60" },
+    closest: () => null,
     getAttribute: () => "button",
     addEventListener: (event, handler) => { handlers[event] = handler; },
   };
   const mutedStringHandlers = {};
   const mutedString = {
     dataset: { playMidi: "40" },
+    closest: () => null,
     getAttribute: () => "button",
     addEventListener: (event, handler) => { mutedStringHandlers[event] = handler; },
   };

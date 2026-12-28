@@ -56,7 +56,7 @@ test("saved-loop and debug panels retain empty-state and escaping contracts", ()
   const loops = buildSavedLoopsPanel(state, "", true);
   assert.match(loops, /No saved loops yet/);
   assert.match(loops, /Unsaved changes/);
-  assert.match(loops, /sound and effects, chord and bass voicing/);
+  assert.match(loops, /sound and effects, voicing, metronome and MIDI settings/);
   assert.doesNotMatch(loops, /Clear Workspace/);
   assert.match(loops, /value="&quot;draft&quot;"/);
   const failedSave = buildSavedLoopsPanel({

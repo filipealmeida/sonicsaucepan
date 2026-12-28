@@ -514,9 +514,8 @@ body {
 }
 
 .unsaved-changes-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-auto-rows: 1fr;
   gap: 8px;
   margin-top: 22px;
 }
@@ -928,32 +927,52 @@ body {
 }
 
 .saved-loop-context p {
-  margin: 4px 0;
+  margin: 0;
   color: rgba(222, 238, 255, 0.95);
+  overflow-wrap: anywhere;
 }
 
 .saved-loop-reset-btn {
-  margin-top: 4px;
+  min-height: 44px;
   border-radius: 10px;
-  border: 1px solid rgba(214, 158, 86, 0.58);
-  background: linear-gradient(180deg, rgba(64, 39, 15, 0.9), rgba(42, 27, 12, 0.86));
-  color: rgba(255, 229, 189, 0.96);
+  border: 1px solid rgba(117, 173, 255, 0.32);
+  background: rgba(8, 17, 36, 0.46);
+  color: rgba(210, 234, 255, 0.95);
   font-size: 0.78rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   font-weight: 600;
-  padding: 10px 10px;
+  padding: 8px 12px;
   cursor: pointer;
 }
 
 .saved-loop-reset-btn:hover {
-  border-color: rgba(236, 183, 112, 0.75);
-  filter: brightness(1.05);
+  border-color: rgba(148, 212, 255, 0.8);
+  background: rgba(20, 45, 83, 0.85);
 }
 
 .saved-loop-list-wrap {
   display: grid;
   gap: 8px;
+}
+
+.saved-loop-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.saved-loop-help {
+  color: rgba(177, 208, 245, 0.82);
+  font-size: 0.82rem;
+}
+
+.saved-loop-help summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.saved-loop-help p {
+  margin: 8px 0;
 }
 
 .saved-loop-label {
@@ -1999,14 +2018,32 @@ button:disabled {
   cursor: pointer;
 }
 
+.guitar-playable-string:focus {
+  outline: none;
+}
+
 .guitar-string-hit {
   fill: transparent;
   stroke: transparent;
 }
 
-.guitar-playable-string:focus-visible .guitar-string-hit {
-  stroke: var(--mint);
-  stroke-dasharray: 3 2;
+.guitar-played-marker {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.guitar-playable-string.is-selected .guitar-played-marker,
+.guitar-playable-string:focus-visible .guitar-played-marker {
+  visibility: visible;
+}
+
+.guitar-played-marker circle {
+  fill: #ffd68c;
+}
+
+.guitar-playable-string:focus-visible .guitar-played-marker circle {
+  stroke: #fff;
+  stroke-width: 2;
 }
 
 .guitar-nut {

@@ -68,7 +68,8 @@ for (const width of [1280, 360, 390, 430]) {
 
     await page.getByRole("button", { name: "Loops", exact: true }).click();
     const loops = page.getByRole("dialog", { name: "Saved loops" });
-    await expect(loops).toContainText("Load a loop to replace the current workspace");
+    await loops.getByText("About saving loops").click();
+    await expect(loops.getByText("Loading or starting a new loop replaces the workspace.")).toBeVisible();
     await loops.getByLabel("Loop name").fill("First loop");
     await loops.getByRole("button", { name: "Save new loop" }).click();
     await expect(loops.getByRole("button", { name: /Load loop First loop/ })).toBeVisible();
