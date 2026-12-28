@@ -15,8 +15,8 @@ async function moduleUrl(name) {
   cache.set(name, url);
   return url;
 }
-const { currentPerformStepMs, performStep } = await import(await moduleUrl("playback-step"));
-const track = () => ({ headId: 0, pulseColorIndex: 0, cursorNodeId: null, stepCount: 0, beatWithinChord: 0, currentChordSteps: 1, timerId: null, transition: null });
+const { currentPerformStepBeats, performStep } = await import(await moduleUrl("playback-step"));
+const track = () => ({ headId: 0, pulseColorIndex: 0, cursorNodeId: null, stepCount: 0, beatWithinChord: 0, currentChordSteps: 1, transition: null });
 const node = (id, nextId) => ({ id, nextId, type: "chord-selection", chordName: "C" });
 const state = {
   graph: { nodes: { 0: node(0, 1), 1: node(1, 0) }, headId: 0 },
@@ -62,14 +62,14 @@ test("arpeggio mode is forwarded for loop chords without changing the block defa
   assert.equal(chordOptions[1].arpeggiate, false);
 });
 
-test("swing alters whole beats but not sub-beat steps", () => {
+test("step spacing uses node durations in beats, independent of the track's local swing phase", () => {
   const t = track();
   const swing = { ...state, settings: { ...state.settings, swing: 50 } };
-  assert.equal(currentPerformStepMs(t, swing), 625);
+  assert.equal(currentPerformStepBeats(t, swing), 1);
   t.stepCount = 1;
-  assert.equal(currentPerformStepMs(t, swing), 375);
+  assert.equal(currentPerformStepBeats(t, swing), 1);
   const subBeat = { ...swing, settings: { ...swing.settings, beatsPerChord: 0.25 } };
-  assert.equal(currentPerformStepMs(t, subBeat), 125);
+  assert.equal(currentPerformStepBeats(t, subBeat), 0.25);
 });
 
 test("bass voicing applies on both chord boundaries and later pattern beats", () => {

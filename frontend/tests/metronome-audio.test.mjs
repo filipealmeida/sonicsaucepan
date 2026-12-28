@@ -41,3 +41,12 @@ test("half-time drum pattern places kick and snare at their bar positions", () =
     ["oscillator", 150, 3], ["filter", 1000, 3],
   ]);
 });
+
+test("clicks and every instrument in a drum hit use the supplied shared onset", () => {
+  const context = audioContext();
+  playMetronomeClick(context, true, 3.05);
+  context.currentTime = 3.01;
+  playMetronomeDrums(context, "funk", "4/4", 2, true, 3.05);
+  assert.ok(context.events.length > 4);
+  assert.ok(context.events.every(([, , time]) => time === 3.05));
+});

@@ -142,7 +142,7 @@ export function buildNodeTimingPanel(state: AppState, storageMarkup: string, nod
               <span data-node-timing-effects-source>${effectsSource} · effective effects</span>
               <strong data-node-timing-effective-effects>${escapeHtml(activeNode?.effectsOverride == null ? effectiveEffects : effectOverrideLabel)}</strong>
             </div>
-            <p class="panel-intro">A chord effects override replaces the entire global rack; it does not add an effect to the global rack. Choose “Use global effects rack” to inherit it again.</p>
+            <p class="panel-intro context-help">A chord effects override replaces the entire global rack; it does not add an effect to the global rack. Choose “Use global effects rack” to inherit it again.</p>
             <label class="settings-field">
               <span>Bass pattern</span>
               <select data-node-timing-setting="bass-override">
@@ -164,7 +164,7 @@ export function buildNodeTimingPanel(state: AppState, storageMarkup: string, nod
           </div>
           <p class="panel-intro">Parallel loops play simultaneously. Each loop has its own start: ${escapeHtml(loopStarts || "none")}.</p>
           <button class="saved-loop-save-btn node-timing-head-btn" data-node-timing-action="make-head" type="button" ${isActiveNodeHead ? "disabled" : ""}>${isActiveNodeHead ? "Already this loop’s start" : "Start this loop here"}</button>
-          <p class="panel-intro">This changes the start of the selected chord’s loop only; other loops keep their starts.</p>
+          <p class="panel-intro context-help">This changes the start of the selected chord’s loop only; other loops keep their starts.</p>
           <label class="settings-field">
             <span>Chord Source</span>
             <select data-node-timing-setting="chord-source">

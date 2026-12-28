@@ -28,6 +28,10 @@ export function createSettingsPanelBindings({ getSettings, updateSettings, selec
       const checked = (event.currentTarget as HTMLInputElement).checked;
       updateSettings({ alwaysPlayChords: checked }, checked ? "Always play chords on" : "Always play chords off");
     });
+    shell.querySelector<HTMLInputElement>("input[data-app-menu-setting='show-context-help']")?.addEventListener("change", (event) => {
+      const checked = (event.currentTarget as HTMLInputElement).checked;
+      updateSettings({ showContextHelp: checked }, checked ? "Help and hints shown" : "Help and hints hidden");
+    });
     shell.querySelector<HTMLInputElement>("input[data-app-menu-setting='debug-footer']")?.addEventListener("change", (event) => {
       const checked = (event.currentTarget as HTMLInputElement).checked;
       updateSettings({ debugFooterEnabled: checked, debugFooterCollapsed: false }, checked ? "Debug console enabled" : "Debug console disabled");
@@ -112,6 +116,32 @@ export function createSettingsPanelBindings({ getSettings, updateSettings, selec
     shell.querySelectorAll<HTMLElement>("[data-perform-action='close']").forEach((element) => {
       element.addEventListener("click", () => {
         updateSettings({ showPerformPanel: false }, "Sound closed");
+      });
+      shell.querySelectorAll<HTMLElement>("[data-effects-action='close']").forEach((element) => {
+        element.addEventListener("click", () => updateSettings({ showEffectsPanel: false }, "Effects closed"));
+      });
+      shell.querySelectorAll<HTMLElement>("[data-equalizer-action='close']").forEach((element) => {
+        element.addEventListener("click", () => updateSettings({ showEqualizerPanel: false }, "Equalizer closed"));
+      });
+      shell.querySelectorAll<HTMLInputElement>("[data-equalizer-band]").forEach((input) => {
+        input.addEventListener("input", () => {
+          const band = input.dataset.equalizerBand;
+          if (band !== "low" && band !== "mid" && band !== "high") return;
+          const value = Number(input.value);
+          if (!Number.isFinite(value)) return;
+          const gain = clamp(value, -12, 12);
+          const label = shell.querySelector<HTMLElement>(`[data-equalizer-value='${band}']`);
+          if (label) label.textContent = String(gain);
+          updateSettings({ equalizer: { ...getSettings().equalizer, [band]: gain } });
+        });
+      });
+      shell.querySelector<HTMLButtonElement>("[data-equalizer-action='reset']")?.addEventListener("click", () => {
+        shell.querySelectorAll<HTMLInputElement>("[data-equalizer-band]").forEach((input) => {
+          input.value = "0";
+          const label = shell.querySelector<HTMLElement>(`[data-equalizer-value='${input.dataset.equalizerBand}']`);
+          if (label) label.textContent = "0";
+        });
+        updateSettings({ equalizer: { low: 0, mid: 0, high: 0 } }, "Equalizer reset");
       });
     });
 

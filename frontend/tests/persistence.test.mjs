@@ -25,7 +25,7 @@ const { createSavedLoopController } = await import(await moduleUrl("saved-loop-c
 const { createAppPersistence } = await import(await moduleUrl("app-persistence"));
 const defaults = {
   showPanel: false, showAppMenuPanel: false, showPerformPanel: false, showSavedLoopsPanel: false, showNodeTimingPanel: false,
-  debugFooterEnabled: false, debugFooterCollapsed: false, alwaysPlayChords: true, centralTone: "C", bpm: 96,
+  debugFooterEnabled: false, debugFooterCollapsed: false, alwaysPlayChords: true, showContextHelp: false, centralTone: "C", bpm: 96,
   timeSignature: "4/4", beatsPerChord: 4, swing: 0, humanizeAmount: 34, accentStrength: 100, layerWidth: 58,
   waveform: "triangle", effects: "none", chordPlaybackStyle: "block", bassPreset: "root", bassEnabled: true, metronomeEnabled: false,
   chordVoicing: { mode: "octave", octaves: 0, pointer: 60 },
@@ -63,8 +63,19 @@ test("valid graph identities, custom fields, parallel heads and settings survive
   assert.deepEqual(sanitizeSettings(settings, defaults, report), {
     ...settings,
     effectRack: { chorusEnabled: true, chorusDepth: 7, delayEnabled: false, delayTime: 220, delayFeedback: 32, delayMix: 24 },
+    equalizer: { low: 0, mid: 0, high: 0 },
   });
   assert.deepEqual(messages, []);
+});
+
+test("equalizer settings migrate, validate and survive saved loops", () => {
+  const { report, messages } = collect();
+  assert.deepEqual(sanitizeSettings({}, defaults, report).equalizer, { low: 0, mid: 0, high: 0 });
+  const eq = { low: -5, mid: 3, high: 9 };
+  const loop = sanitizeSavedLoops([{ id: "eq", name: "EQ", graph, settings: { ...defaults, equalizer: eq } }], defaults, catalog, styles, report)[0];
+  assert.deepEqual(loop.settings.equalizer, eq);
+  assert.deepEqual(sanitizeSettings({ equalizer: { ...eq, high: 100 } }, defaults, report).equalizer, { ...eq, high: 0 });
+  assert.match(messages.join(" "), /high/);
 });
 
 test("chord playback style defaults safely and saved loops preserve it", () => {
@@ -210,6 +221,7 @@ test("one malformed saved loop or missing settings does not discard healthy loop
     assert.deepEqual(result[1].settings[key], defaults[key], key);
   }
   assert.equal("alwaysPlayChords" in result[0].settings, false, "saved loops must not reset unrelated workspace preferences");
+  assert.equal("showContextHelp" in result[0].settings, false);
   assert.equal("midiPorts" in result[0].settings, false);
   assert.ok(messages.some((message) => message.includes("Settings")));
   assert.deepEqual(sanitizeSavedLoops({}, defaults, catalog, styles, report), []);

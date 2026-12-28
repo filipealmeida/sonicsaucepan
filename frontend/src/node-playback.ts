@@ -14,6 +14,7 @@ export function createNodePlayback({ store, saveGraph, playChordPreview, isPlayi
     tonesTextOverride?: string; labelOverride?: string; familyNameOverride?: string;
     waveformOverride?: WaveformOption; effectsOverride?: EffectOption; inheritEffects?: boolean;
     arpeggiate?: boolean;
+    startTime?: number;
   }) => void;
 }) {
   function syncSelectionToNode(
@@ -30,6 +31,7 @@ export function createNodePlayback({ store, saveGraph, playChordPreview, isPlayi
       pulseNodeId?: number;
       pulseColorIndex?: number;
       arpeggiate?: boolean;
+      startTime?: number;
     },
   ): void {
     const state = store.getState();
@@ -65,6 +67,7 @@ export function createNodePlayback({ store, saveGraph, playChordPreview, isPlayi
           humanizeAmount: options?.humanizeAmount,
           layerWidth: options?.layerWidth,
           arpeggiate: options?.arpeggiate,
+          startTime: options?.startTime,
           midiNotesOverride: customPlayback.midiNotes,
           tonesTextOverride: customPlayback.tonesText,
           labelOverride: customPlayback.label,
@@ -88,6 +91,7 @@ export function createNodePlayback({ store, saveGraph, playChordPreview, isPlayi
             humanizeAmount: options?.humanizeAmount,
             layerWidth: options?.layerWidth,
             arpeggiate: options?.arpeggiate,
+            startTime: options?.startTime,
             waveformOverride: nodeWaveform,
             effectsOverride: nodeEffects,
             inheritEffects: node.effectsOverride == null,

@@ -1,13 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { installPlaybackClock } from "./playback-clock.mjs";
 
 test("chord notes distinguish playback, suggestions and printable shapes across loops", async ({ page }) => {
+  await installPlaybackClock(page, "__chordNotes");
   await page.addInitScript(() => {
-    window.__chordNotes = [];
     window.__printCalls = 0;
     window.print = () => { window.__printCalls++; };
-    Object.defineProperty(navigator, "requestMIDIAccess", {
-      value: async () => ({ outputs: new Map([["keys", { id: "keys", name: "Test keys", send(data) { window.__chordNotes.push(data); } }]]), onstatechange: null }),
-    });
   });
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
@@ -33,15 +31,16 @@ test("chord notes distinguish playback, suggestions and printable shapes across 
   const midi = page.getByRole("dialog", { name: "MIDI", exact: true });
   await midi.getByLabel("MIDI", { exact: true }).check();
   await midi.getByRole("button", { name: "Close settings" }).click();
-  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /CHORD NOTES/ }).click();
   const notes = page.locator("[data-chord-notes-body]");
   const summary = page.locator("[data-chord-notes-summary]");
   await expect(summary).toContainText("Selected · Loop 1, step 1");
   await expect(notes).toContainText("Pitch classes in one octave, not the playback voicing");
-  const route = page.getByRole("button", { name: "Open playback Voicing" });
+  await expect(page.getByRole("button", { name: "Open playback Voicing" })).toHaveCount(0);
+  const route = page.locator(".transport").getByRole("button", { name: "Voicing" });
   await route.click();
-  const voicing = page.getByRole("region", { name: "Voicing", exact: true });
+  const voicing = page.getByRole("dialog", { name: "Voicing", exact: true });
   await expect(voicing.getByRole("button", { name: "Close voicing" })).toBeFocused();
   await expect(route).toHaveAttribute("aria-expanded", "true");
   await expect(voicing).toContainText("Global playback settings for every loop");
@@ -88,6 +87,7 @@ test("chord notes distinguish playback, suggestions and printable shapes across 
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__chordNotes = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
+  await page.clock.runFor(60);
   await expect(summary).toContainText("Playing · Loop 1, step 1");
   const pianoKey = notes.getByRole("button", { name: "Play C4" });
   await pianoKey.focus();

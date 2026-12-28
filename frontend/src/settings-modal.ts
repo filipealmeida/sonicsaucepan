@@ -41,7 +41,7 @@ export function buildSettingsPanel(state: AppState, storageMarkup: string): stri
         </header>
         <div class="settings-fields">
           ${storageMarkup}
-          <p class="panel-intro">MIDI is optional. Local audio remains available whether MIDI is on or off.</p>
+          <p class="panel-intro context-help">MIDI is optional. Local audio remains available whether MIDI is on or off.</p>
           <p class="midi-connection-status" data-midi-connection-status data-midi-status="${connection.status}" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(connection.message)}</p>
           <label class="settings-field inline">
             <span>MIDI</span>

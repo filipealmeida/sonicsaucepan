@@ -45,7 +45,7 @@ export function sanitizeSettings(value: unknown, defaults: AppSettings, report: 
     return { ...defaults };
   }
   const result = { ...defaults };
-  for (const key of ["debugFooterEnabled", "debugFooterCollapsed", "alwaysPlayChords", "bassEnabled", "metronomeEnabled", "midiEnabled"] as const) {
+  for (const key of ["debugFooterEnabled", "debugFooterCollapsed", "alwaysPlayChords", "showContextHelp", "bassEnabled", "metronomeEnabled", "midiEnabled"] as const) {
     result[key] = field(value, key, defaults[key], boolean, report);
   }
   result.centralTone = field(value, "centralTone", defaults.centralTone, choice(["A", "A#", "Bb", "B", "B#", "Cb", "C", "C#", "Db", "D", "D#", "Eb", "E", "E#", "Fb", "F", "F#", "Gb", "G", "G#", "Ab"]), report);
@@ -66,6 +66,13 @@ export function sanitizeSettings(value: unknown, defaults: AppSettings, report: 
     delayTime: field(rack, "delayTime", rackDefaults.delayTime, range(20, 1000), report),
     delayFeedback: field(rack, "delayFeedback", rackDefaults.delayFeedback, range(0, 80), report),
     delayMix: field(rack, "delayMix", rackDefaults.delayMix, range(0, 100), report),
+  };
+  if (value.equalizer !== undefined && !object(value.equalizer)) report("Invalid equalizer; restored its default.");
+  const equalizer = object(value.equalizer) ? value.equalizer : {};
+  result.equalizer = {
+    low: field(equalizer, "low", 0, range(-12, 12), report),
+    mid: field(equalizer, "mid", 0, range(-12, 12), report),
+    high: field(equalizer, "high", 0, range(-12, 12), report),
   };
   result.bassPreset = field(value, "bassPreset", defaults.bassPreset, choice(["off", "root", "root-octave", "root-fifth", "oom-pah", "stride"]), report);
   result.chordPlaybackStyle = field(value, "chordPlaybackStyle", defaults.chordPlaybackStyle, choice(["block", "arpeggio"]), report);
@@ -286,8 +293,8 @@ export function sanitizeSavedLoops(value: unknown, defaults: AppSettings, catalo
       continue;
     }
     const {
-      showPanel, showAppMenuPanel, showPerformPanel, showSavedLoopsPanel, showNodeTimingPanel,
-      debugFooterCollapsed, alwaysPlayChords, midiPorts, ...settings
+      showPanel, showAppMenuPanel, showPerformPanel, showEffectsPanel, showEqualizerPanel, showSavedLoopsPanel, showNodeTimingPanel,
+      debugFooterCollapsed, alwaysPlayChords, showContextHelp, midiPorts, ...settings
     } = sanitizeSettings(raw.settings, defaults, report);
     const interaction = sanitizeInteraction(raw, graph, catalog, styles, report);
     loops.push({

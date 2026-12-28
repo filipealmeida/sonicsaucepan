@@ -26,8 +26,8 @@ export function createGraphEditor({
   centerGraph: () => void;
   appendDebugLog: (message: string) => void;
 }) {
-  function addNode(nodeId = store.getState().graph.selectedNodeId): void {
-    if (!isEditing()) {
+  function addNode(nodeId = store.getState().graph.selectedNodeId, fromEditor = false): void {
+    if (!isEditing() && !fromEditor) {
       store.setState({ status: "Turn Edit on to add or remove chords." });
       return;
     }

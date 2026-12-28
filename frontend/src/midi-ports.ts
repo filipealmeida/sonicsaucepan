@@ -3,7 +3,7 @@ import type { MidiPortOption } from "./app-state";
 export type MidiOutputLike = {
   id: string;
   name?: string | null;
-  send: (data: number[]) => void;
+  send: (data: number[], timestamp?: number) => void;
 };
 
 export type MidiAccessLike = {

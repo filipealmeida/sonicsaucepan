@@ -224,6 +224,8 @@ export function createSavedLoopController({
       showPanel: false,
       showAppMenuPanel: false,
       showPerformPanel: false,
+      showEffectsPanel: false,
+      showEqualizerPanel: false,
       showSavedLoopsPanel: false,
       midiPorts: state.settings.midiPorts,
     };

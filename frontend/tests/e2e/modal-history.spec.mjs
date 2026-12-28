@@ -10,6 +10,8 @@ async function enterApp(page) {
 for (const modal of [
   { button: ".midi-button", name: "MIDI", kind: "settings", close: "Close settings" },
   { button: "[data-focus-key=graph-sound]", name: "Sound", kind: "sound", close: "Close Sound" },
+  { button: "[data-focus-key=voicing]", name: "Voicing", kind: "voicing", close: "Close voicing" },
+  { button: "[data-focus-key=filters]", name: "Live filters", kind: "filters", close: "Close live filters" },
   { button: "[data-action=saved-loops]", name: "Saved loops", kind: "loops", close: "Close saved loops" },
 ]) {
   test(`${modal.name} follows Back, Forward and the close button`, async ({ page }) => {
@@ -78,7 +80,7 @@ test("loading and clearing a loop remove the active modal history entry", async 
   await expect(page.getByRole("dialog", { name: "Saved loops" })).toBeHidden();
   await expect.poll(() => marker(page)).toBeNull();
 
-  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.keyboard.press("Escape");
   await page.getByText("Loop actions", { exact: true }).click();
   await page.getByRole("button", { name: "Clear workspace" }).click();
   const clearDecision = page.locator("dialog.unsaved-changes-dialog");

@@ -127,3 +127,38 @@ test("native MIDI discovery and sending use the native bridge", async () => {
   await Promise.resolve();
   assert.deepEqual(sent, [{ portId: "a", data: [0x90, 60, 96] }]);
 });
+
+test("Web MIDI uses the transport timestamp for block notes and every arpeggio note", async ({ mock }) => {
+  mock.method(performance, "now", () => 1000);
+  const h = harness();
+  const sent = [];
+  h.access.outputs.get("a").send = (data, timestamp) => sent.push({ data, timestamp });
+  await h.midi.refresh();
+  const start = 1050;
+  h.midi.sendTimedNotes([36], 2, 500, 96, "Bass", start);
+  h.midi.sendArpeggiatedNotes([60, 64, 67], 1, 900, 96, "Chord", start);
+  assert.deepEqual(sent.map((e) => e.timestamp), [start, start, start + 300, start + 600]);
+  assert.equal(h.timers[0].delay, 470);
+});
+
+test("native MIDI delays transport note-ons as well as note-offs", async ({ mock }) => {
+  mock.method(performance, "now", () => 1000);
+  const sent = [];
+  const h = harness({
+    prefersNative: () => true,
+    native: {
+      isSupported: async () => ({ supported: true }),
+      listOutputs: async () => ({ ports: [{ id: "a", name: "Keyboard" }] }),
+      addListener: async () => ({ remove: async () => {} }),
+      send: async (message) => { sent.push(message); },
+    },
+  });
+  await h.midi.refresh();
+  h.midi.sendTimedNotes([36], 3, 500, 96, "Bass", 1050);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(h.timers.map((timer) => timer.delay), [50, 470]);
+  h.timers[0].callback();
+  assert.deepEqual(sent, [{ portId: "a", data: [0x92, 36, 96] }]);
+  h.timers[1].callback();
+  assert.deepEqual(sent[1], { portId: "a", data: [0x82, 36, 0] });
+});

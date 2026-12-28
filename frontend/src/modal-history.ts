@@ -1,7 +1,7 @@
 import type { AppState } from "./app-state";
 
 export type ModalHistoryEntry = {
-  kind: "settings" | "app" | "sound" | "loops" | "node" | "sheet";
+  kind: "settings" | "app" | "sound" | "effects" | "equalizer" | "loops" | "node" | "sheet" | "voicing" | "filters";
   trigger: string | null;
   nodeId?: number;
 };
@@ -12,6 +12,8 @@ export function appModalHistoryEntry(state: AppState, trigger: string | null): M
   if (state.settings.showPanel) return { kind: "settings", trigger };
   if (state.settings.showAppMenuPanel) return { kind: "app", trigger };
   if (state.settings.showPerformPanel) return { kind: "sound", trigger };
+  if (state.settings.showEffectsPanel) return { kind: "effects", trigger };
+  if (state.settings.showEqualizerPanel) return { kind: "equalizer", trigger };
   if (state.settings.showSavedLoopsPanel) return { kind: "loops", trigger };
   if (state.settings.showNodeTimingPanel && state.nodeTimingModalNodeId !== null) {
     return { kind: "node", trigger, nodeId: state.nodeTimingModalNodeId };

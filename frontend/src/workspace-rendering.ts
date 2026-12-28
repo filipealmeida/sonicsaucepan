@@ -17,6 +17,7 @@ type WorkspaceView = {
   loopModeEdit: boolean;
   tonePopoverOpen: boolean;
   graphKeyboardOpen: boolean;
+  graphHelpOpen: boolean;
   progressionOpen: boolean;
   chordNotesOpen: boolean;
   performPlaying: boolean;
@@ -35,7 +36,7 @@ function rhythmSlider(label: string, setting: string, max: number, value: number
   </div>`;
 }
 
-function graphIcon(icon: "fit" | "expand" | "collapse" | "sound" | "add" | "remove" | "undo" | "redo" | "edit" | "audition"): string {
+function graphIcon(icon: "fit" | "expand" | "collapse" | "sound" | "voicing" | "filters" | "effects" | "equalizer" | "help" | "add" | "remove" | "undo" | "redo" | "edit" | "audition"): string {
   const paths = {
     edit: '<path d="M4 20h4l11-11-4-4L4 16v4zM13 7l4 4"/>',
     audition: '<path d="M9 18V5l10-2v13M9 8l10-2"/><ellipse cx="6.5" cy="18.5" rx="2.5" ry="1.5"/><ellipse cx="16.5" cy="16.5" rx="2.5" ry="1.5"/>',
@@ -43,6 +44,11 @@ function graphIcon(icon: "fit" | "expand" | "collapse" | "sound" | "add" | "remo
     expand: '<path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6"/>',
     collapse: '<path d="M14 4v6h6M20 4l-6 6M10 20v-6H4M4 20l6-6"/>',
     sound: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    voicing: '<path d="M4 5h16v14H4zM8 5v8M12 5v8M16 5v8M7 13h10"/>',
+    filters: '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+    effects: '<path d="M4 12h3l2-6 4 12 2-6h5"/><path d="M18 5v4M16 7h4"/>',
+    equalizer: '<path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 9h4M10 15h4M17 7h4"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5M12 17h.01"/>',
     add: '<path d="M12 5v14M5 12h14"/>',
     remove: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
     undo: '<path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/>',
@@ -74,11 +80,10 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
   const midiReady = state.settings.midiEnabled && midiBackendActive && !!midiPort;
   const midiLabel = midiReady ? midiPort.name : state.settings.midiEnabled ? "Reconnect MIDI" : "Connect MIDI";
   const viewActionLabel = state.graphLoopOnly ? "Exit full view" : state.graphFullView ? "Loop only view" : "Full view";
-  const viewActionText = state.graphLoopOnly ? "Loop only → Editor" : state.graphFullView ? "Graph → Loop only" : "Editor → Graph";
   const platformStatusMarkup = `<p class="platform-status" data-platform-status role="status" ${platformStatuses.some(Boolean) ? "" : "hidden"}>${escapeHtml(platformStatuses.filter(Boolean).join(" "))}</p>`;
 
   return `
-    <div class="stage-shell ${state.graphFullView ? "graph-full-view" : ""} ${state.graphLoopOnly ? "graph-loop-only" : ""} ${state.expandedNodeId !== null ? "picker-expanded" : ""}">
+    <div class="stage-shell ${state.graphFullView ? "graph-full-view" : ""} ${state.graphLoopOnly ? "graph-loop-only" : ""} ${state.expandedNodeId !== null ? "picker-expanded" : ""} ${view.graphHelpOpen ? "show-graph-help" : ""} ${state.settings.showContextHelp ? "show-context-help" : ""}">
       <header class="app-header">
         <div class="brand"><button class="brand-mark app-menu-trigger" data-action="app-menu" data-focus-key="app-menu" type="button" aria-label="Open app menu" aria-haspopup="dialog" aria-expanded="${state.settings.showAppMenuPanel}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="brand-name">sonic saucepan</span><span class="brand-subtitle">your little loop lab</span></div></div>
         <div class="header-actions">
@@ -90,13 +95,13 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
       <main class="workspace">
         <section class="graph-panel" aria-label="Chord graph">
           <div class="graph-heading">
-            <div><span class="eyebrow">YOUR LOOP</span><h1>${escapeHtml(progressionName.replaceAll("_", " "))}</h1>${state.graphFullView ? '<button class="open-editor" data-action="show-editor" type="button">Open loop editor</button>' : ""}</div>
+            <div><span class="eyebrow">YOUR LOOP</span><h1>${escapeHtml(progressionName.replaceAll("_", " "))}</h1></div>
             <div class="key-popover-anchor">
               <button class="key-pill" data-action="tone-popover" data-focus-key="key" type="button" aria-label="Change key and tempo, currently ${escapeAttr(state.settings.centralTone)}, ${state.settings.bpm} BPM; rhythm and metronome settings" aria-haspopup="dialog" aria-expanded="${tonePopoverOpen}"><strong>${escapeHtml(state.settings.centralTone)}</strong><span data-key-tempo-bpm>${state.settings.bpm} BPM</span><span class="key-pill-arrow" aria-hidden="true"></span></button>
               ${tonePopoverOpen ? `
                 <section class="tone-popover" role="dialog" aria-label="Key and tempo" tabindex="-1">
-                  <div class="tone-popover-heading"><button type="button" data-tone-action="close" aria-label="Close key and tempo">×</button></div>
-                  <p class="panel-intro">Changing the central tone transposes the progression. Custom notes transpose only when enabled in chord details.</p>
+                  <header class="settings-header tone-popover-heading"><h2>Key &amp; tempo</h2><button class="settings-close" type="button" data-tone-action="close" aria-label="Close key and tempo">×</button></header>
+                  <p class="panel-intro context-help">Changing the central tone transposes the progression. Custom notes transpose only when enabled in chord details.</p>
                   <div class="tone-control">
                     <span class="tone-control-label">Central tone</span>
                     <div class="tone-row">
@@ -119,7 +124,8 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
                       <label><span>Time signature</span><select data-tone-setting="time-signature" aria-label="Time signature">${TIME_SIGNATURES.map((v) => `<option value="${v}" ${v === state.settings.timeSignature ? "selected" : ""}>${v}</option>`).join("")}</select></label>
                       <label><span>Beats per chord (default)</span><select data-tone-setting="beats-per-chord" aria-label="Beats per chord">${BEATS_PER_CHORD_OPTIONS.map((v) => `<option value="${v}" ${v === state.settings.beatsPerChord ? "selected" : ""}>${bpcLabel(v)}</option>`).join("")}</select></label>
                       <div class="rhythm-help-block">
-                        <p class="rhythm-help">Time signature sets the bar and drum accents; chord duration is measured in quarter-note beats. ${durationOverrides} chord${durationOverrides === 1 ? " has" : "s have"} a duration override.${selectedNode ? ` Selected ${escapeHtml(selectedLabel)}: ${selectedNode.beatsPerChordOverride == null ? "uses the default" : `${escapeHtml(bpcLabel(selectedNode.beatsPerChordOverride))} override`}.` : ""}</p>
+                        <p class="rhythm-help">Time signature sets the bar and drum accents; chord duration is measured in quarter-note beats.</p>
+                        <p class="rhythm-help rhythm-status">${durationOverrides} chord${durationOverrides === 1 ? " has" : "s have"} a duration override.${selectedNode ? ` Selected ${escapeHtml(selectedLabel)}: ${selectedNode.beatsPerChordOverride == null ? "uses the default" : `${escapeHtml(bpcLabel(selectedNode.beatsPerChordOverride))} override`}.` : ""}</p>
                         ${selectedNode ? '<button type="button" class="rhythm-link" data-tone-action="chord-details">Edit selected chord duration</button>' : ""}
                       </div>
                       <div class="rhythm-help-block">
@@ -130,7 +136,7 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
                         <p class="rhythm-help">Spacing controls clicks or hi-hats, not the time signature. BPM counts quarter notes.</p>
                         <button type="button" class="rhythm-link" data-tone-action="sound">Metronome sound in Sound settings</button>
                       </div>
-                      ${rhythmSlider("Swing", "swing", 75, state.settings.swing, "Alternates longer and shorter beats; off for chords shorter than one beat.")}
+                      ${rhythmSlider("Swing", "swing", 75, state.settings.swing, "Alternates longer and shorter beats across all loops, bass and drums, including sub-beat chords.")}
                       ${rhythmSlider("Humanize", "humanize", 100, state.settings.humanizeAmount, "Adds small timing and pitch variations to local chord and bass audio.")}
                       ${rhythmSlider("Accent strength", "accent", 150, state.settings.accentStrength, "Changes the volume contrast between beats within a chord.")}
                       ${rhythmSlider("Layer width", "layer-width", 100, state.settings.layerWidth, "Adjusts detuning between local chord synth layers.")}
@@ -146,7 +152,7 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
           <div class="graph-canvas-wrap">
             <canvas class="webgl-stage" aria-label="Chord graph. Open Keyboard controls for accessible chords and commands."></canvas>
             <div class="overlay" aria-hidden="true"></div>
-            ${sequence.length === 0 ? `<div class="canvas-empty-state"><span>${loopModeEdit ? "Start your loop" : "No chords to play"}</span><button class="canvas-empty-add" data-action="start-loop" data-focus-key="empty-add" type="button" ${loopModeEdit && !styleMessage ? "" : 'disabled'}>+ Add ${escapeHtml(firstChordName)}</button>${!loopModeEdit ? "<small>Switch to Edit mode or use the progression editor to add chords</small>" : styleMessage ? "<small>Choose an available chord style to start.</small>" : state.graphFullView ? "" : "<small>Or choose another chord in the progression</small>"}</div>` : !loopModeEdit && selectedNode ? `<div class="canvas-hint audition-hint" role="status"><strong>Selected · ${escapeHtml(selectedLabel)}</strong><span>Notes: ${auditionNotes.length ? escapeHtml(auditionNotes.join(" – ")) : "unavailable"}</span><small>${status}</small></div>` : `<div class="canvas-hint">${state.expandedNodeId !== null ? "Choose a group, then a chord <span>·</span> Tap chord to close" : "Tap the selected chord to change it"}</div>`}
+            ${sequence.length === 0 ? `<div class="canvas-empty-state"><span>${loopModeEdit ? "Start your loop" : "No chords to play"}</span><button class="canvas-empty-add" data-action="start-loop" data-focus-key="empty-add" type="button" ${loopModeEdit && !styleMessage ? "" : 'disabled'}>+ Add ${escapeHtml(firstChordName)}</button>${!loopModeEdit ? "<small>Switch to Edit mode or use the progression editor to add chords</small>" : styleMessage ? "<small>Choose an available chord style to start.</small>" : state.graphFullView ? "" : "<small>Or choose another chord in the progression</small>"}</div>` : !loopModeEdit && selectedNode ? `<div class="canvas-hint audition-hint" role="status"><strong>Selected · ${escapeHtml(selectedLabel)}</strong><span>Notes: ${auditionNotes.length ? escapeHtml(auditionNotes.join(" – ")) : "unavailable"}</span><small>${status}</small></div>` : `<div class="canvas-hint" ${view.graphHelpOpen || state.expandedNodeId !== null ? "" : "hidden"}>${state.expandedNodeId !== null ? "Choose a group, then a chord <span>·</span> Tap chord to close" : "Tap the selected chord to change it"}</div>`}
             <details class="graph-keyboard" ${graphKeyboardOpen ? "open" : ""}>
               <summary data-focus-key="graph-keyboard">Keyboard controls</summary>
               <div class="graph-keyboard-content">
@@ -175,20 +181,25 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
             ${state.graphFullView ? `<span class="sr-only" role="status">${status}</span>` : ""}
           </div>
           <div class="graph-controls">
-            <p class="graph-control-help" id="graph-mode-help">${loopModeEdit ? "Play chords pauses looping. + copies the selected chord." : "Play chords mode · Loop paused. Tap a chord to hear it; return to Edit to loop."}</p>
-            <p class="graph-extra-help">Drag empty canvas to pan, pinch or scroll to zoom; Fit shows the whole loop. View cycles between graph and editor layouts.</p>
+            <div id="graph-help" ${view.graphHelpOpen ? "" : "hidden"}>
+              <p class="graph-control-help">${loopModeEdit ? "Play chords pauses looping. + copies the selected chord." : "Play chords mode · Loop paused. Tap a chord to hear it; return to Edit to loop."}</p>
+              <p class="graph-extra-help">Drag empty canvas to pan, pinch or scroll to zoom; Fit shows the whole loop. View cycles between graph and editor layouts.</p>
+            </div>
             <div class="canvas-tools" role="group" aria-label="Graph view controls">
-              <button class="loop-mode-toggle ${loopModeEdit ? "edit" : "audition"}" data-action="loop-mode" data-focus-key="loop-mode" type="button" aria-label="${loopModeEdit ? "Edit mode; switch to Play chords" : "Play chords mode; switch to Edit"}" aria-describedby="graph-mode-help">${graphIcon(loopModeEdit ? "edit" : "audition")}<span>${loopModeEdit ? "Edit mode → Play chords" : "Play chords mode → Edit"}</span></button>
-              <button class="labeled-graph-tool" data-action="recenter" data-focus-key="recenter" type="button" aria-label="Fit loop" title="Fit loop">${graphIcon("fit")}<span>Fit</span></button>
-              <button class="labeled-graph-tool graph-view-toggle" data-action="full-view" data-focus-key="full-view" type="button" aria-label="${viewActionLabel}" title="${viewActionLabel}">${graphIcon(state.graphLoopOnly ? "collapse" : "expand")}<span>${viewActionText}</span></button>
+              <button class="loop-mode-toggle ${loopModeEdit ? "edit" : "audition"}" data-action="loop-mode" data-focus-key="loop-mode" type="button" aria-label="${loopModeEdit ? "Edit mode; switch to Play chords" : "Play chords mode; switch to Edit"}" title="${loopModeEdit ? "Edit mode; switch to Play chords" : "Play chords mode; switch to Edit"}">${graphIcon(loopModeEdit ? "edit" : "audition")}</button>
+              <button data-action="recenter" data-focus-key="recenter" type="button" aria-label="Fit loop" title="Fit loop">${graphIcon("fit")}</button>
+              <button data-action="full-view" data-focus-key="full-view" type="button" aria-label="${viewActionLabel}" title="${viewActionLabel}">${graphIcon(state.graphLoopOnly ? "collapse" : "expand")}</button>
               <button data-action="undo" data-focus-key="graph-undo" type="button" aria-label="Undo graph edit" title="Undo graph edit" ${!loopModeEdit || !canUndo ? "disabled" : ""}>${graphIcon("undo")}</button>
               <button data-action="redo" data-focus-key="graph-redo" type="button" aria-label="Redo graph edit" title="Redo graph edit" ${!loopModeEdit || !canRedo ? "disabled" : ""}>${graphIcon("redo")}</button>
-              ${state.graphFullView ? `<button data-action="perform-options" data-focus-key="graph-sound" type="button" aria-label="Sound" title="Sound">${graphIcon("sound")}</button>` : ""}
-              ${state.graphLoopOnly ? `<button data-voicing-toggle data-focus-key="graph-voicing" type="button" aria-expanded="${view.voicingOpen}" aria-controls="voicing-panel">Voicing</button>` : ""}
-              ${state.graphLoopOnly ? `<button data-filters-toggle data-focus-key="graph-filters" type="button" aria-expanded="false" aria-controls="performance-filters">Filters</button>` : ""}
-              ${state.graphLoopOnly ? `<button data-action="perform" data-focus-key="graph-play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>` : ""}
-              <button class="labeled-graph-tool" data-action="${sequence.length === 0 ? "start-loop" : "add"}" data-focus-key="graph-add" type="button" aria-label="${sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" title="${!loopModeEdit ? "Switch to Edit mode to add chords" : sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" ${loopModeEdit && (sequence.length > 0 || !styleMessage) ? "" : "disabled"}>${graphIcon("add")}<span>${sequence.length === 0 ? "Add" : "Copy"}</span></button>
-              <button class="labeled-graph-tool" data-action="remove" data-focus-key="graph-remove" type="button" aria-label="Remove selected chord" title="${loopModeEdit ? "Remove selected chord" : "Switch to Edit mode to remove chords"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}>${graphIcon("remove")}<span>Remove</span></button>
+              <button data-voicing-toggle data-focus-key="graph-voicing" type="button" aria-label="Voicing" title="Voicing" aria-haspopup="dialog" aria-expanded="${view.voicingOpen}" aria-controls="voicing-panel">${graphIcon("voicing")}</button>
+              <button data-filters-toggle data-focus-key="graph-filters" type="button" aria-label="Filters" title="Filters" aria-haspopup="dialog" aria-expanded="false" aria-controls="performance-filters">${graphIcon("filters")}<span class="filter-count" hidden></span></button>
+              <button data-action="effects" data-focus-key="graph-effects" type="button" aria-label="Effects" title="Effects" aria-haspopup="dialog">${graphIcon("effects")}</button>
+              <button data-action="equalizer" data-focus-key="graph-equalizer" type="button" aria-label="Equalizer" title="Equalizer" aria-haspopup="dialog">${graphIcon("equalizer")}</button>
+              <button data-action="perform-options" data-focus-key="graph-sound" type="button" aria-label="Sound" title="Sound" aria-haspopup="dialog">${graphIcon("sound")}</button>
+              ${state.graphLoopOnly ? `<button class="${performPlaying ? "playing" : "paused"}" data-action="perform" data-focus-key="graph-play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" title="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>` : ""}
+              <button data-action="${sequence.length === 0 ? "start-loop" : "add"}" data-focus-key="graph-add" type="button" aria-label="${sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" title="${!loopModeEdit ? "Switch to Edit mode to add chords" : sequence.length === 0 ? `Add ${escapeAttr(firstChordName)}` : `Copy ${escapeAttr(selectedLabel)} after itself`}" ${loopModeEdit && (sequence.length > 0 || !styleMessage) ? "" : "disabled"}>${graphIcon("add")}</button>
+              <button data-action="remove" data-focus-key="graph-remove" type="button" aria-label="Remove selected chord" title="${loopModeEdit ? "Remove selected chord" : "Switch to Edit mode to remove chords"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}>${graphIcon("remove")}</button>
+              <button data-graph-help-toggle data-focus-key="graph-help" type="button" aria-label="Show graph help" title="Show graph help" aria-pressed="${view.graphHelpOpen}" aria-controls="graph-help">${graphIcon("help")}</button>
             </div>
           </div>
         </section>
@@ -205,6 +216,7 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
               const chordLabel = effectiveNodeChordLabel(state, node);
               return `<button class="step-chip ${selected ? "selected" : ""} ${playing ? "is-playing" : ""}" data-node-id="${node.id}" data-focus-key="node-${node.id}" aria-label="Loop ${groupIndex + 1}, step ${index + 1}, ${escapeAttr(chordLabel)}${initialIds.has(node.id) ? ", loop start" : ""}${selected ? ", selected" : ""}${playing ? ", playing" : ""}" aria-pressed="${selected}" ${selected ? 'aria-current="step"' : ""} type="button"><span class="step-number">${initialIds.has(node.id) ? "↻ " : ""}${index + 1}</span><span class="playing-indicator" role="img" aria-label="Playing"></span><strong>${escapeHtml(chordLabel)}</strong>${node.muted ? '<span class="step-muted">muted</span>' : ""}</button>`;
             }).join("")}
+            <button class="step-add" type="button" data-add-after-node="${group[group.length - 1].id}" aria-label="Add chord to loop ${groupIndex + 1}" title="Add chord to loop ${groupIndex + 1} by copying the last chord"><span aria-hidden="true">+</span></button>
           </div></div>`).join("")}
           ${groups.length > 1 ? '<p class="panel-intro parallel-loop-note">Parallel loops play simultaneously. Each row is a separate loop with its own start and step sequence.</p>' : ""}
           </div>
@@ -227,24 +239,29 @@ export function buildWorkspaceMarkup(state: AppState, view: WorkspaceView): stri
           </div>
           <section class="chord-notes-section" aria-label="Chord notes">
             <button class="section-toggle" data-panel-toggle="notes" data-focus-key="toggle-notes" type="button" aria-expanded="${chordNotesOpen}" aria-controls="chord-notes-content"><span><span class="eyebrow">CHORD NOTES</span><small data-chord-notes-summary></small></span><span aria-hidden="true">${chordNotesOpen ? "−" : "+"}</span></button>
-            <div id="chord-notes-content" ${chordNotesOpen ? "" : "hidden"}><p class="diagram-message">While playing, this follows the playing chord in the selected chord's loop. Other loops play independently.</p><div data-chord-notes-body></div><button type="button" data-voicing-open-notes data-focus-key="notes-voicing" aria-expanded="${view.voicingOpen}" aria-controls="voicing-panel">Open playback Voicing</button></div>
+            <div id="chord-notes-content" ${chordNotesOpen ? "" : "hidden"}><p class="diagram-message">While playing, this follows the playing chord in the selected chord's loop. Other loops play independently.</p><div data-chord-notes-body></div></div>
           </section>
         </section>
       </main>
       ${panels.debug}
-      <section id="voicing-panel" class="voicing-panel" aria-label="Voicing" ${view.voicingOpen ? "" : "hidden"}>
-        <header><h2>Voicing</h2><button type="button" data-voicing-close data-focus-key="voicing-close" aria-label="Close voicing">×</button></header>
-        <p>Global playback settings for every loop; Chord notes diagrams and suggested shapes do not change these settings.</p>
-        <p>Starting note is a lowest-note target, not an exact inversion. Octave shifts may be constrained by MIDI limits.</p>
-        <p>Changes apply to the next unscheduled chord boundary or bass pattern note in each loop. Sounding and already scheduled notes do not change; arpeggios are scheduled at the chord boundary.</p>
+      <div class="settings-modal voicing-modal ${view.voicingOpen ? "open" : ""}" aria-hidden="${!view.voicingOpen}">
+      <button class="settings-backdrop" type="button" data-voicing-close aria-label="Close voicing"></button>
+      <section id="voicing-panel" class="settings-panel voicing-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="Voicing">
+        <header class="settings-header"><h2>Voicing</h2><button class="settings-close" type="button" data-voicing-close data-focus-key="voicing-close" aria-label="Close voicing">×</button></header>
+        <p class="context-help">Global playback settings for every loop; Chord notes diagrams and suggested shapes do not change these settings.</p>
+        <p class="context-help">Starting note is a lowest-note target, not an exact inversion. Octave shifts may be constrained by MIDI limits.</p>
+        <p class="context-help">Changes apply to the next unscheduled chord boundary or bass pattern note in each loop. Sounding and already scheduled notes do not change; arpeggios are scheduled at the chord boundary.</p>
         <div class="voicing-controls">${buildVoicingControl("chord", state.settings)}${buildVoicingControl("bass", state.settings)}</div>
       </section>
+      </div>
       <footer class="transport" aria-label="Playback controls">
-        <button class="transport-play perform ${performPlaying ? "playing" : "paused"}" data-action="perform" data-focus-key="play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>
+        <button class="transport-play perform ${performPlaying ? "playing" : "paused"}" data-action="perform" data-focus-key="play" type="button" aria-label="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" title="${!loopModeEdit ? "Loop playback unavailable in Play chords mode" : performPlaying ? "Pause loop" : "Play loop"}" ${sequence.length === 0 || !loopModeEdit ? "disabled" : ""}><span aria-hidden="true">${performPlaying ? "Ⅱ" : "▶"}</span></button>
         <div class="transport-copy"><strong role="status">${!loopModeEdit ? "Play chords mode" : performPlaying ? "Playing loop" : sequence.length === 0 ? "Add a chord to play" : "Ready to play"}</strong><span>${loopModeEdit ? `${state.settings.bpm} BPM · ${state.settings.timeSignature} time` : "Tap a chord to audition · Switch to Edit to loop"}</span></div>
-        <button class="sound-button voicing-button" data-voicing-toggle data-focus-key="voicing" type="button" aria-expanded="${view.voicingOpen}" aria-controls="voicing-panel">Voicing</button>
-        <button class="sound-button" data-filters-toggle data-focus-key="filters" type="button" aria-expanded="false" aria-controls="performance-filters">Filters</button>
-        <button class="sound-button" data-action="perform-options" data-focus-key="sound" type="button"><span aria-hidden="true">☷</span> Sound <span class="sound-arrow" aria-hidden="true">↗</span></button>
+        <button class="sound-button voicing-button" data-voicing-toggle data-focus-key="voicing" type="button" aria-label="Voicing" title="Voicing" aria-haspopup="dialog" aria-expanded="${view.voicingOpen}" aria-controls="voicing-panel">${graphIcon("voicing")}</button>
+        <button class="sound-button" data-filters-toggle data-focus-key="filters" type="button" aria-label="Filters" title="Filters" aria-haspopup="dialog" aria-expanded="false" aria-controls="performance-filters">${graphIcon("filters")}<span class="filter-count" hidden></span></button>
+        <button class="sound-button" data-action="effects" data-focus-key="effects" type="button" aria-label="Effects" title="Effects" aria-haspopup="dialog">${graphIcon("effects")}</button>
+        <button class="sound-button" data-action="equalizer" data-focus-key="equalizer" type="button" aria-label="Equalizer" title="Equalizer" aria-haspopup="dialog">${graphIcon("equalizer")}</button>
+        <button class="sound-button" data-action="perform-options" data-focus-key="sound" type="button" aria-label="Sound" title="Sound" aria-haspopup="dialog">${graphIcon("sound")}</button>
       </footer>
       ${panels.settings}
       ${panels.appMenu}

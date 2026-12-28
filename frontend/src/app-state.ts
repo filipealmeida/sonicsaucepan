@@ -83,6 +83,7 @@ export type SavedLoopRecord = {
     waveform: WaveformOption;
     effects: EffectOption;
     effectRack: EffectRack;
+    equalizer: EqualizerSettings;
     chordPlaybackStyle?: ChordPlaybackStyle;
     bassPreset: BassPresetOption;
     chordVoicing?: VoicingSettings;
@@ -144,6 +145,8 @@ export type EffectRack = {
   delayMix: number;
 };
 
+export type EqualizerSettings = { low: number; mid: number; high: number };
+
 export type BassPresetOption = "off" | "root" | "root-octave" | "root-fifth" | "oom-pah" | "stride";
 
 export type VoicingSettings = {
@@ -179,11 +182,14 @@ export type AppSettings = {
   showPanel: boolean;
   showAppMenuPanel: boolean;
   showPerformPanel: boolean;
+  showEffectsPanel: boolean;
+  showEqualizerPanel: boolean;
   showSavedLoopsPanel: boolean;
   showNodeTimingPanel: boolean;
   debugFooterEnabled: boolean;
   debugFooterCollapsed: boolean;
   alwaysPlayChords: boolean;
+  showContextHelp: boolean;
   centralTone: string;
   bpm: number;
   timeSignature: TimeSignatureOption;
@@ -195,6 +201,7 @@ export type AppSettings = {
   waveform: WaveformOption;
   effects: EffectOption;
   effectRack: EffectRack;
+  equalizer: EqualizerSettings;
   chordPlaybackStyle: ChordPlaybackStyle;
   bassPreset: BassPresetOption;
   chordVoicing: VoicingSettings;

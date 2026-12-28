@@ -139,17 +139,17 @@ export function createMidiController(options: MidiControllerOptions) {
     options.connectionChanged(status, message);
   }
 
-  async function send(portId: string, data: number[]): Promise<void> {
+  async function send(portId: string, data: number[], timestamp?: number): Promise<void> {
     if (backend === "native") {
       await options.native.send({ portId, data });
       return;
     }
     const output = resolveMidiOutput(access, portId);
     if (!output) throw new Error(`MIDI port not found: ${portId}`);
-    output.send(data);
+    output.send(data, timestamp);
   }
 
-  function sendTimedNotes(midiNotes: number[], channel: number, sustainMs: number, velocity = 96, label = "MIDI"): void {
+  function sendTimedNotes(midiNotes: number[], channel: number, sustainMs: number, velocity = 96, label = "MIDI", startTime?: number): void {
     const settings = options.getSettings();
     if (!settings.midiEnabled || !settings.midiPortId) return;
     if (!backend || (backend === "web" && !access)) {
@@ -166,21 +166,29 @@ export function createMidiController(options: MidiControllerOptions) {
     const noteOff = 0x80 + zeroBasedChannel;
     const portName = resolveConfiguredMidiPortName(settings);
     options.log(`[midi] ch${zeroBasedChannel + 1} ${label} notes=[${midiNotes.join(',')}] port=${portName}`);
-    midiNotes.forEach((note) => {
-      void send(settings.midiPortId, [noteOn, note, Math.min(127, Math.max(1, Math.round(velocity)))]).catch(options.reportError);
+    const delay = startTime === undefined ? 0 : Math.max(0, startTime - performance.now());
+    const play = () => midiNotes.forEach((note) => {
+      void send(settings.midiPortId, [noteOn, note, Math.min(127, Math.max(1, Math.round(velocity)))],
+        backend === "web" ? startTime : undefined).catch(options.reportError);
     });
+    if (backend === "native" && delay > 0) options.setTimeout(play, delay);
+    else play();
     options.setTimeout(() => {
       midiNotes.forEach((note) => {
         void send(settings.midiPortId, [noteOff, note, 0]).catch(options.reportError);
       });
-    }, Math.max(100, sustainMs - 80));
+    }, delay + Math.max(100, sustainMs - 80));
   }
 
-  function sendArpeggiatedNotes(midiNotes: number[], channel: number, sustainMs: number, velocity = 96, label = "MIDI"): void {
+  function sendArpeggiatedNotes(midiNotes: number[], channel: number, sustainMs: number, velocity = 96, label = "MIDI", startTime?: number): void {
     if (midiNotes.length === 0) return;
     const stepMs = sustainMs / midiNotes.length;
     const noteMs = stepMs * 0.9;
     midiNotes.forEach((note, index) => {
+      if (startTime !== undefined) {
+        sendTimedNotes([note], channel, noteMs + 80, velocity, `${label} arpeggio`, startTime + stepMs * index);
+        return;
+      }
       const sendNote = () => sendTimedNotes([note], channel, noteMs + 80, velocity, `${label} arpeggio`);
       if (index === 0) sendNote();
       else options.setTimeout(sendNote, stepMs * index);

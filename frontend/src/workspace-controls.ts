@@ -42,7 +42,7 @@ type WorkspaceControlsOptions = {
   styleAvailabilityMessage: (catalog: AppState["catalog"], styleId: string) => string;
   graphEditor: {
     addInitialNode: (chord?: ChordEntry, fromEditor?: boolean) => void;
-    addNode: () => void;
+    addNode: (nodeId?: number, fromEditor?: boolean) => void;
     removeNode: (nodeId: number, restoreFocus?: boolean) => void;
   };
   playChordPreview: (chord: ChordEntry, options: { velocity: number; humanize: boolean }) => void;
@@ -233,6 +233,13 @@ export function createWorkspaceControls(options: WorkspaceControlsOptions) {
     shell.querySelectorAll<HTMLButtonElement>("button[data-action='add']").forEach((button) => {
       button.addEventListener("click", () => options.graphEditor.addNode());
     });
+    shell.querySelectorAll<HTMLButtonElement>("[data-add-after-node]").forEach((button) => {
+      button.addEventListener("click", () => {
+        options.graphEditor.addNode(Number(button.dataset.addAfterNode), true);
+        const selectedId = options.store.getState().graph.selectedNodeId;
+        options.root.querySelector<HTMLElement>(`[data-focus-key="node-${selectedId}"]`)?.focus();
+      });
+    });
     shell.querySelector<HTMLButtonElement>("button[data-action='clear-workspace']")?.addEventListener("click", options.savedLoopController.clearWorkspace);
     shell.querySelector<HTMLButtonElement>("button[data-action='cancel-add']")?.addEventListener("click", options.cancelAdd);
     shell.querySelectorAll<HTMLButtonElement>("button[data-action='remove']").forEach((button) => {
@@ -249,6 +256,17 @@ export function createWorkspaceControls(options: WorkspaceControlsOptions) {
         options.setModalTriggerKey(button.dataset.focusKey ?? null);
         options.updateSettings({ showPerformPanel: true }, "Sound opened");
       });
+      for (const [action, setting, label] of [
+        ["effects", "showEffectsPanel", "Effects"],
+        ["equalizer", "showEqualizerPanel", "Equalizer"],
+      ] as const) {
+        shell.querySelectorAll<HTMLButtonElement>(`button[data-action='${action}']`).forEach((button) => {
+          button.addEventListener("click", () => {
+            options.setModalTriggerKey(button.dataset.focusKey ?? null);
+            options.updateSettings({ [setting]: true }, `${label} opened`);
+          });
+        });
+      }
     });
     shell.querySelector<HTMLSelectElement>("select[data-action='family']")?.addEventListener("change", (event) => {
       options.graphSelection.selectFamily(Number((event.currentTarget as HTMLSelectElement).value));
@@ -266,10 +284,6 @@ export function createWorkspaceControls(options: WorkspaceControlsOptions) {
     });
 
     shell.querySelector<HTMLButtonElement>("button[data-action='recenter']")?.addEventListener("click", options.centerGraph);
-    shell.querySelector<HTMLButtonElement>("button[data-action='show-editor']")?.addEventListener("click", () => {
-      options.store.setState({ graphFullView: false, graphLoopOnly: false });
-      options.root.querySelector<HTMLElement>("[data-focus-key='toggle-progression']")?.focus({ preventScroll: true });
-    });
     shell.querySelector<HTMLButtonElement>("button[data-action='full-view']")?.addEventListener("click", () => {
       const { graphFullView, graphLoopOnly } = options.store.getState();
       options.store.setState({

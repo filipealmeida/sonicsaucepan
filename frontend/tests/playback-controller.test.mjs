@@ -16,84 +16,180 @@ async function moduleUrl(name) {
   return url;
 }
 const { createPlaybackController } = await import(await moduleUrl("playback-controller"));
+const { createMetronomeClock } = await import(await moduleUrl("metronome-clock"));
+const { performStep } = await import(await moduleUrl("playback-step"));
 
-test("playback schedules each track, synchronizes graph heads and cancels timers", () => {
+function harness({ heads = [0, 1], settings = {}, workMs = 0, prepareAudio = true } = {}) {
   const state = {
-    graph: { nodes: { 0: { id: 0 }, 1: { id: 1 } }, headId: 0, headIds: [0] },
-    settings: { bpm: 120, swing: 0, beatsPerChord: 4, metronomeEnabled: true },
+    graph: { nodes: Object.fromEntries(heads.map((id) => [id, { id, nextId: id, chordName: "C" }])), headId: heads[0] ?? -1, headIds: heads },
+    catalog: { families: [{ chords: [{ full_name: "C", root: "C", intervals: [1, 5, 8] }] }] },
+    settings: {
+      bpm: 120, swing: 0, beatsPerChord: 4, metronomeEnabled: true,
+      metronomeBeat: "quarter", metronomeSound: "click", timeSignature: "4/4", drumsMidiChannel: 10,
+      bassEnabled: true, bassPreset: "stride", humanizeAmount: 0, accentStrength: 100,
+      ...settings,
+    },
   };
-  const timers = new Map();
-  const cleared = [];
-  const steps = [];
-  const statuses = [];
-  let nextId = 0;
-  let starts = 0;
-  let stops = 0;
+  const timers = new Map(), events = [], statuses = [];
+  let now = 0, nextId = 0;
+  const metronome = createMetronomeClock({
+    getState: () => state, isPlaying: () => controller.playing, audioContext: () => null,
+    sendTimedNotes: (notes, _channel, _duration, _velocity, _label, time) => events.push({ kind: "rhythm", notes, time }),
+  });
   const controller = createPlaybackController({
-    getState: () => state, isEditing: () => true, prepareAudio: () => true,
+    getState: () => state, isEditing: () => true, prepareAudio: () => prepareAudio,
     onStart: () => {}, onStop: () => {}, updatePlayingSteps: () => {},
-    performStep: (track) => { track.cursorNodeId ??= track.headId; steps.push([track.headId, track.stepCount]); },
-    metronome: { start: () => { starts += 1; }, stop: () => { stops += 1; } },
+    performStep: (track, startTime) => {
+      events.push({ kind: "step", head: track.headId, step: track.stepCount, time: startTime });
+      performStep(track, state, {
+        updatePlayingSteps() {}, reducedMotion: true, now: () => now, startTime,
+        syncSelectionToNode: (node, _status, options) => events.push({ kind: "chord", head: track.headId, node, time: options.startTime }),
+        playBassNotes: (notes, _beatMs, options) => {
+          if (notes.length) events.push({ kind: "bass", head: track.headId, notes, time: options.startTime });
+        },
+      });
+      now += workMs;
+    },
+    metronome, audioTime: () => now / 1000,
     setStatus: (status) => statuses.push(status),
-    setTimeout: (callback, delay) => { const id = ++nextId; timers.set(id, { callback, delay }); return id; },
-    clearTimeout: (id) => { cleared.push(id); timers.delete(id); },
+    setTimeout: (callback, delay) => { const id = ++nextId; timers.set(id, { callback, at: now + delay, delay }); return id; },
+    clearTimeout: (id) => timers.delete(id),
   });
-  controller.toggle();
-  assert.equal(controller.playing, true);
-  assert.equal(starts, 1);
-  assert.equal(timers.get(1).delay, 500);
-  timers.get(1).callback();
-  assert.deepEqual(steps, [[0, 0], [0, 1]]);
-  state.graph.headId = 1;
-  state.graph.headIds = [1];
-  controller.syncTracks();
-  assert.deepEqual(Object.keys(controller.tracks), ["1"]);
-  assert.ok(cleared.includes(2));
-  assert.deepEqual(steps.at(-1), [1, 0]);
-  controller.toggle();
-  assert.equal(controller.playing, false);
-  assert.ok(cleared.includes(3));
-  assert.equal(stops, 2);
-  assert.deepEqual(statuses, ["Playing loop", "Loop paused"]);
-});
-
-test("playback does not start when audio preparation fails", () => {
-  const statuses = [];
-  const controller = createPlaybackController({
-    getState: () => ({ graph: { headId: 0, nodes: { 0: { id: 0 } } }, settings: { metronomeEnabled: false } }),
-    isEditing: () => true, prepareAudio: () => false, onStart: () => assert.fail(),
-    onStop: () => {}, updatePlayingSteps: () => {}, performStep: () => assert.fail(),
-    metronome: { start: () => assert.fail(), stop: () => {} }, setStatus: (status) => statuses.push(status),
-    setTimeout: () => assert.fail(), clearTimeout: () => assert.fail(),
-  });
-
-  controller.toggle();
-  assert.equal(controller.playing, false);
-  assert.deepEqual(statuses, []);
-});
-
-test("playback reads tempo, swing and chord duration when scheduling subsequent steps", () => {
-  const state = {
-    graph: { nodes: { 0: { id: 0 } }, headId: 0 },
-    settings: { bpm: 120, swing: 0, beatsPerChord: 4, metronomeEnabled: false },
+  const advance = (count, lateness = 0) => {
+    for (let i = 0; i < count; i++) {
+      assert.equal(timers.size, 1, "all parts must share one timer");
+      const [id, timer] = timers.entries().next().value;
+      timers.delete(id);
+      now = Math.max(now, timer.at + lateness);
+      timer.callback();
+    }
   };
-  let callback;
-  const delays = [];
-  const controller = createPlaybackController({
-    getState: () => state, isEditing: () => true, prepareAudio: () => true,
-    onStart: () => {}, onStop: () => {}, updatePlayingSteps: () => {},
-    performStep: (track) => { track.cursorNodeId = 0; },
-    metronome: { start: () => {}, stop: () => {} }, setStatus: () => {},
-    setTimeout: (next, delay) => { callback = next; delays.push(delay); return delays.length; },
-    clearTimeout: () => {},
-  });
-  controller.toggle();
-  state.settings.bpm = 60;
-  state.settings.swing = 50;
-  callback();
-  state.graph.nodes[0].beatsPerChordOverride = 0.5;
-  callback();
-  assert.deepEqual(delays, [500, 750, 500]);
-  assert.equal(controller.playing, true);
-  controller.stop();
+  return { state, controller, timers, events, statuses, advance };
+}
+
+test("loops, bass and rhythm share exact onsets without accumulating callback or rendering delay", () => {
+  const h = harness({ workMs: 8 });
+  h.controller.toggle();
+  h.advance(8 * 64, 12);
+  const expected = Array.from({ length: 65 }, (_, i) => 0.05 + i * 0.5);
+  for (const head of [0, 1]) {
+    assert.deepEqual(h.events.filter((e) => e.kind === "step" && e.head === head).map((e) => e.time), expected);
+    assert.deepEqual(h.events.filter((e) => e.kind === "bass" && e.head === head).map((e) => e.time), expected);
+  }
+  assert.deepEqual(h.events.filter((e) => e.kind === "rhythm").map((e) => e.time), expected);
+  h.controller.toggle();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.controller.playing, false);
+  assert.deepEqual(h.statuses, ["Playing loop", "Loop paused"]);
+});
+
+test("live graph edits preserve existing phase and new loops wait for the next shared beat", () => {
+  const h = harness({ heads: [0] });
+  h.controller.start();
+  h.advance(2);
+  h.state.graph.nodes[2] = { id: 2, nextId: 0, chordName: "C" };
+  h.state.graph.nodes[0].nextId = 2;
+  h.state.graph.nodes[1] = { id: 1, nextId: 1, chordName: "C" };
+  h.state.graph.headIds.push(1);
+  h.controller.syncTracks();
+  assert.equal(h.events.filter((e) => e.head === 1).length, 0);
+  assert.equal(h.controller.tracks[0].cursorNodeId, 0);
+  h.advance(6);
+  assert.deepEqual(h.events.filter((e) => e.kind === "step").slice(-2), [
+    { kind: "step", head: 0, step: 1, time: 0.55 },
+    { kind: "step", head: 1, step: 0, time: 0.55 },
+  ]);
+  h.advance(24);
+  assert.equal(h.controller.tracks[0].cursorNodeId, 2);
+  h.state.graph.headIds = [0];
+  delete h.state.graph.nodes[1];
+  h.controller.syncTracks();
+  const oldCount = h.events.filter((e) => e.head === 1).length;
+  h.advance(8);
+  assert.equal(h.events.filter((e) => e.head === 1).length, oldCount);
+  h.state.graph.headIds = [];
+  h.state.graph.headId = -1;
+  h.state.graph.nodes = {};
+  h.controller.syncTracks();
+  assert.equal(h.controller.playing, false);
+  assert.equal(h.timers.size, 0);
+});
+
+test("bass and rhythm toggles resume at the running beat and bar position", () => {
+  const h = harness({ heads: [0], settings: { bassEnabled: false, metronomeEnabled: false } });
+  h.controller.start();
+  h.advance(10);
+  h.state.settings.bassEnabled = true;
+  h.state.settings.metronomeEnabled = true;
+  h.advance(6);
+  assert.deepEqual(h.events.filter((e) => e.kind === "bass"), [
+    { kind: "bass", head: 0, notes: [36], time: 1.05 },
+  ]);
+  assert.deepEqual(h.events.filter((e) => e.kind === "rhythm"), [
+    { kind: "rhythm", notes: [42], time: 1.05 },
+  ]);
+  h.state.settings.metronomeEnabled = false;
+  h.state.settings.bassEnabled = false;
+  h.advance(8);
+  h.state.settings.metronomeEnabled = true;
+  h.state.settings.bassEnabled = true;
+  h.advance(8);
+  assert.deepEqual(h.events.filter((e) => e.kind === "rhythm").at(-1), { kind: "rhythm", notes: [37], time: 2.05 });
+  assert.equal(h.events.filter((e) => e.kind === "bass").at(-1).time, 2.05);
+});
+
+test("mixed sub-beat loops follow global swing and live tempo changes without phase drift", () => {
+  const h = harness({ heads: [0, 1, 2], settings: { swing: 50, metronomeBeat: "eighth" } });
+  h.state.graph.nodes[1].beatsPerChordOverride = 0.125;
+  h.state.graph.nodes[2].beatsPerChordOverride = 0.5;
+  h.controller.start();
+  h.advance(16);
+  assert.deepEqual(h.events.filter((e) => e.kind === "step" && e.head === 0).map((e) => e.time), [0.05, 0.675, 1.05]);
+  const rhythm = h.events.filter((e) => e.kind === "rhythm").map((e) => e.time);
+  assert.deepEqual(rhythm, [0.05, 0.3625, 0.675, 0.8625, 1.05]);
+  for (const head of [1, 2]) {
+    const times = h.events.filter((e) => e.kind === "step" && e.head === head).map((e) => e.time);
+    assert.ok(rhythm.every((time) => times.includes(time)));
+  }
+  h.state.settings.bpm = 60;
+  h.state.settings.swing = 0;
+  h.advance(16);
+  for (const time of [2.003125, 3.003125]) {
+    const parts = h.events.filter((e) => Math.abs(e.time - time) < 1e-9);
+    assert.equal(parts.filter((e) => e.kind === "step").length, 3);
+    assert.equal(parts.filter((e) => e.kind === "rhythm").length, 1);
+  }
+});
+
+test("a long scheduler stall rebases every part together without a catch-up burst", () => {
+  const h = harness();
+  h.controller.start();
+  h.advance(1, 1000);
+  assert.ok([...h.timers.values()][0].delay > 0);
+  h.advance(7);
+  const parts = h.events.filter((e) => e.kind === "step" && e.step === 1);
+  assert.equal(parts.length, 2);
+  assert.equal(parts[0].time, parts[1].time);
+  assert.equal(h.events.filter((e) => e.kind === "rhythm").at(-1).time, parts[0].time);
+});
+
+test("failed audio preparation, empty graphs and stopped graph edits never schedule playback", () => {
+  for (const args of [{ prepareAudio: false }, { heads: [] }]) {
+    const h = harness(args);
+    h.controller.toggle();
+    h.controller.syncTracks();
+    assert.equal(h.controller.playing, false);
+    assert.equal(h.events.length, 0);
+    assert.equal(h.timers.size, 0);
+    assert.deepEqual(h.statuses, []);
+  }
+  const h = harness();
+  h.controller.start();
+  h.advance(8);
+  h.controller.start();
+  assert.deepEqual(h.events.filter((e) => e.kind === "step").slice(-2).map((e) => e.step), [0, 0]);
+  assert.equal(h.timers.size, 1);
+  h.controller.stop();
+  h.controller.syncTracks();
+  assert.equal(h.timers.size, 0);
 });

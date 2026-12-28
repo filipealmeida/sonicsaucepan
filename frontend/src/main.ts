@@ -20,6 +20,7 @@ import { randomLoopName, cloneGraph } from "./saved-loop-model";
 import { createSavedLoopController } from "./saved-loop-controller";
 import { performStep as runPerformStep, type PerformTrackState } from "./playback-step";
 import { createPlaybackController } from "./playback-controller";
+import { createScreenWakeLock } from "./screen-wake-lock";
 import { createNodePlayback } from "./node-playback";
 import { buildWorkspaceMarkup } from "./workspace-rendering";
 import { buildNodeTimingPanel } from "./node-timing-rendering";
@@ -61,7 +62,8 @@ const CATALOG_TEMPLATE = catalogForStyles(CHORD_STYLES);
 const MAX_DEBUG_LOGS = 220;
 const platformStatuses = { audio: "", midi: "", lifecycle: "" };
 let voicingOpen = false;
-let voicingTrigger = "voicing";
+let filtersOpen = false;
+let graphHelpOpen = false;
 const voicingResults = { chord: "No chord notes scheduled yet.", bass: "No bass notes scheduled yet." };
 
 function reportVoicing(part: "chord" | "bass", notes: number[], unshifted: number[], nodeId: number): void {
@@ -154,11 +156,14 @@ function defaultSettings(): AppSettings {
     showPanel: false,
     showAppMenuPanel: false,
     showPerformPanel: false,
+    showEffectsPanel: false,
+    showEqualizerPanel: false,
     showSavedLoopsPanel: false,
     showNodeTimingPanel: false,
     debugFooterEnabled: false,
     debugFooterCollapsed: false,
     alwaysPlayChords: true,
+    showContextHelp: false,
     centralTone: "C",
     bpm: 96,
     timeSignature: "4/4",
@@ -170,6 +175,7 @@ function defaultSettings(): AppSettings {
     waveform: "triangle",
     effects: "none",
     effectRack: effectRackFromLegacy("none"),
+    equalizer: { low: 0, mid: 0, high: 0 },
     chordPlaybackStyle: "block",
     bassPreset: "root",
     chordVoicing: { ...DEFAULT_CHORD_VOICING },
@@ -261,7 +267,7 @@ function withSelectedNodeChord(graph: LoopGraph, chord: ChordEntry): LoopGraph {
 function playBassNotes(
   midiNotes: number[],
   beatMs: number,
-  options?: { velocity?: number; humanize?: boolean; accent?: number; humanizeAmount?: number },
+  options?: { velocity?: number; humanize?: boolean; accent?: number; humanizeAmount?: number; startTime?: number },
 ): void {
   if (midiNotes.length === 0) return;
   const sustainMs = Math.max(100, (beatMs * 0.78));
@@ -271,6 +277,7 @@ function playBassNotes(
     sustainMs,
     clamp(Math.round((options?.velocity ?? 1) * 96), 1, 127),
     "Bass",
+    midiTimestamp(options?.startTime),
   );
   const context = prepareAudioContext();
   if (!context) return;
@@ -282,7 +289,10 @@ let audioContextRef: AudioContext | null = null;
 let chordOutput: ReturnType<typeof createChordOutput> | null = null;
 
 function getChordOutput(context: AudioContext): ReturnType<typeof createChordOutput> {
-  chordOutput ??= createChordOutput(context);
+  if (!chordOutput) {
+    chordOutput = createChordOutput(context);
+    chordOutput.setEqualizer(store.getState().settings.equalizer);
+  }
   return chordOutput;
 }
 
@@ -334,15 +344,22 @@ function sendMidiPreview(
   midiNotesOverride?: number[],
   labelOverride?: string,
   arpeggiate = false,
+  startTime?: number,
 ): void {
   const settings = store.getState().settings;
   const midiNotes = (midiNotesOverride ?? chordToMidi(chord)).map((note) => clamp(note, 0, 127));
   const label = labelOverride ?? chord.full_name;
   if (arpeggiate) {
-    midi.sendArpeggiatedNotes(midiNotes, settings.progressionMidiChannel, sustainMs, 96, label);
+    midi.sendArpeggiatedNotes(midiNotes, settings.progressionMidiChannel, sustainMs, 96, label, midiTimestamp(startTime));
   } else {
-    midi.sendTimedNotes(midiNotes, settings.progressionMidiChannel, sustainMs, 96, label);
+    midi.sendTimedNotes(midiNotes, settings.progressionMidiChannel, sustainMs, 96, label, midiTimestamp(startTime));
   }
+}
+
+function midiTimestamp(startTime?: number): number | undefined {
+  return startTime === undefined || !audioContextRef
+    ? undefined
+    : performance.now() + (startTime - audioContextRef.currentTime) * 1000;
 }
 
 function playChordPreview(
@@ -363,6 +380,7 @@ function playChordPreview(
     effectsOverride?: EffectOption;
     inheritEffects?: boolean;
     arpeggiate?: boolean;
+    startTime?: number;
   },
 ): void {
   triggerCenterPulse(options?.pulseNodeId, options?.pulseColorIndex ?? 0);
@@ -381,7 +399,7 @@ function playChordPreview(
   const voicedNotes = voiceChord(originalNotes, state.settings.chordVoicing);
   if (options?.pulseNodeId !== undefined && playback.playing) reportVoicing("chord", voicedNotes, voiceChord(originalNotes), options.pulseNodeId);
   const midiNotes = options?.arpeggiate ? [...voicedNotes].sort((a, b) => a - b) : voicedNotes;
-  sendMidiPreview(chord, options?.sustainMs, midiNotes, chordLabel, options?.arpeggiate);
+  sendMidiPreview(chord, options?.sustainMs, midiNotes, chordLabel, options?.arpeggiate, options?.startTime);
 
   const context = prepareAudioContext();
   if (!context) return;
@@ -718,7 +736,7 @@ function overlay(rootEl: HTMLElement, state: AppState, layout: StageLayout, geom
   rootEl.innerHTML = buildWorkspaceMarkup(state, {
     auditionNotes: !loopModeEdit && selectedNode ? diagramNotes(state, selectedNode).names : [],
     midiBackendActive: midi.backend !== null, platformStatuses: Object.values(platformStatuses), storageMarkup,
-    loopModeEdit, tonePopoverOpen, graphKeyboardOpen, progressionOpen, chordNotesOpen, performPlaying: playback.playing, performTracks: playback.tracks, voicingOpen,
+    loopModeEdit, tonePopoverOpen, graphKeyboardOpen, graphHelpOpen, progressionOpen, chordNotesOpen, performPlaying: playback.playing, performTracks: playback.tracks, voicingOpen,
     canUndo: undoGraphHistory.length > 0, canRedo: redoGraphHistory.length > 0,
     panels: {
       debug: buildDebugFooter(state, debugPanelMidiSummary(state), debugFooter.draft),
@@ -865,19 +883,22 @@ function metronomeAudioContext(): AudioContext | null {
 const metronome = createMetronomeClock({
   getState: () => store.getState(),
   isPlaying: () => playback.playing,
-  primaryCursor: () => Object.values(playback.tracks)[0]?.cursorNodeId,
   audioContext: metronomeAudioContext,
-  sendTimedNotes: (notes, channel, duration, velocity, label) => midi.sendTimedNotes(notes, channel, duration, velocity, label),
-  setTimeout: (callback, delay) => window.setTimeout(callback, delay),
-  clearTimeout: (id) => window.clearTimeout(id),
+  sendTimedNotes: (notes, channel, duration, velocity, label, startTime) => midi.sendTimedNotes(notes, channel, duration, velocity, label, midiTimestamp(startTime)),
 });
 
+const screenWakeLock = createScreenWakeLock(navigator.wakeLock);
 const playback = createPlaybackController({
   getState: () => store.getState(),
   isEditing: () => loopModeEdit,
   prepareAudio: () => prepareAudioContext() !== null,
-  onStart: () => { platformStatuses.lifecycle = ""; },
+  audioTime: () => getAudioContext().currentTime,
+  onStart: () => {
+    platformStatuses.lifecycle = "";
+    screenWakeLock.start();
+  },
   onStop: () => {
+    screenWakeLock.stop();
     activeNodePulses = [];
     updatePlayingSteps();
     graphAnimation?.wake();
@@ -935,11 +956,12 @@ const syncSelectionToNode = createNodePlayback({
   store, saveGraph, playChordPreview, isPlaying: () => playback.playing,
 });
 
-function performStep(track: PerformTrackState): void {
+function performStep(track: PerformTrackState, startTime: number): void {
   runPerformStep(track, store.getState(), {
     updatePlayingSteps, syncSelectionToNode, playBassNotes,
     reportBassVoicing: (notes, unshifted, nodeId) => reportVoicing("bass", notes, unshifted, nodeId),
     reducedMotion: reducedMotion.matches, now: () => performance.now(),
+    startTime,
   });
 }
 
@@ -1071,8 +1093,12 @@ function closeAppModal(entry: ModalHistoryEntry): void {
   if (entry.kind === "settings") updateSettings({ showPanel: false }, "Settings closed");
   else if (entry.kind === "app") updateSettings({ showAppMenuPanel: false }, "App menu closed");
   else if (entry.kind === "sound") updateSettings({ showPerformPanel: false }, "Sound closed");
+  else if (entry.kind === "effects") updateSettings({ showEffectsPanel: false }, "Effects closed");
+  else if (entry.kind === "equalizer") updateSettings({ showEqualizerPanel: false }, "Equalizer closed");
   else if (entry.kind === "loops") updateSettings({ showSavedLoopsPanel: false }, "Saved loops closed");
   else if (entry.kind === "node") nodeTiming.close();
+  else if (entry.kind === "voicing") setVoicingOpen(false);
+  else if (entry.kind === "filters") closePerformanceFilters(true);
   else {
     const dialog = document.querySelector<HTMLDialogElement>("dialog.chord-sheet-dialog[open]");
     if (dialog) {
@@ -1090,11 +1116,19 @@ function restoreModalHistoryEntry(entry: ModalHistoryEntry): boolean {
     updateSettings({ showAppMenuPanel: true }, "App menu opened");
   } else if (entry.kind === "sound") {
     updateSettings({ showPerformPanel: true }, "Sound opened");
+  } else if (entry.kind === "effects") {
+    updateSettings({ showEffectsPanel: true }, "Effects opened");
+  } else if (entry.kind === "equalizer") {
+    updateSettings({ showEqualizerPanel: true }, "Equalizer opened");
   } else if (entry.kind === "loops") {
     savedLoopController.open(entry.trigger);
   } else if (entry.kind === "node") {
     if (entry.nodeId === undefined || !store.getState().graph.nodes[entry.nodeId]) return false;
     nodeTiming.open(entry.nodeId);
+  } else if (entry.kind === "voicing") {
+    setVoicingOpen(true);
+  } else if (entry.kind === "filters") {
+    setFiltersOpen(true);
   } else {
     if (!progressionGroups(store.getState().graph).length) return false;
     openChordSheet(store.getState());
@@ -1106,6 +1140,8 @@ const modalHistory = createModalHistory({
   history: window.history,
   session: `${Date.now()}-${Math.random()}`,
   current: () => appModalHistoryEntry(store.getState(), modalTriggerKey)
+    ?? (voicingOpen ? { kind: "voicing", trigger: modalTriggerKey } : null)
+    ?? (filtersOpen ? { kind: "filters", trigger: modalTriggerKey } : null)
     ?? (document.querySelector("dialog.chord-sheet-dialog[open]") ? { kind: "sheet", trigger: null } : null),
   close: closeAppModal,
   restore: restoreModalHistoryEntry,
@@ -1338,32 +1374,28 @@ const settingsPanelBindings = createSettingsPanelBindings({
 const filterContainer = document.createElement("div");
 filterContainer.innerHTML = buildPerformanceFilters();
 function getFilterPanel(): HTMLElement {
-  const panel = filterContainer.firstElementChild;
+  const panel = filterContainer.querySelector<HTMLElement>("#performance-filters");
   if (!(panel instanceof HTMLElement)) throw new Error("Expected live filters panel");
   return panel;
 }
 const filterPanel = getFilterPanel();
-document.body.append(filterPanel);
-let filterTrigger = "filters";
+function getFilterModal(): HTMLElement {
+  const modal = filterContainer.firstElementChild;
+  if (!(modal instanceof HTMLElement)) throw new Error("Expected live filters modal");
+  return modal;
+}
+const filterModal = getFilterModal();
 let activeFilterNames: string[] = [];
 function updateFilterButtons(): void {
   root.querySelectorAll<HTMLButtonElement>("[data-filters-toggle]").forEach((button) => {
-    button.setAttribute("aria-expanded", String(!filterPanel.hidden));
-    button.textContent = activeFilterNames.length ? `Filters (${activeFilterNames.length})` : "Filters";
+    button.setAttribute("aria-expanded", String(filtersOpen));
     button.setAttribute("aria-label", activeFilterNames.length ? `Filters, active: ${activeFilterNames.join(", ")}` : "Filters, none active");
+    const count = button.querySelector<HTMLElement>(".filter-count");
+    if (count) {
+      count.textContent = activeFilterNames.length ? String(activeFilterNames.length) : "";
+      count.hidden = activeFilterNames.length === 0;
+    }
   });
-}
-function sizePerformanceFilters(): void {
-  if (filterPanel.hidden) return;
-  const scale = filterPanel.getBoundingClientRect().width / filterPanel.offsetWidth;
-  if (!scale) return;
-  filterPanel.style.width = `${Math.min(460, (window.innerWidth - 24) / scale)}px`;
-  const play = root.querySelector<HTMLElement>(
-    store.getState().graphLoopOnly ? "[data-focus-key='graph-play']" : ".transport [data-action='perform']",
-  );
-  const top = filterPanel.getBoundingClientRect().top;
-  const limit = play?.getBoundingClientRect().top ?? window.innerHeight;
-  filterPanel.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight * 0.55, limit - top - 8)) / scale}px`;
 }
 const releasePerformanceFilter = bindPerformanceFilters(filterPanel, (type, active, cutoff, resonance) => {
   if (!active && !chordOutput) return;
@@ -1377,9 +1409,9 @@ const releasePerformanceFilter = bindPerformanceFilters(filterPanel, (type, acti
   updateFilterButtons();
 });
 function closePerformanceFilters(restoreFocus: boolean): void {
-  if (filterPanel.hidden) return;
+  if (!filtersOpen) return;
   releasePerformanceFilter();
-  filterPanel.hidden = true;
+  filtersOpen = false;
   filterPanel.querySelectorAll<HTMLDetailsElement>("[data-performance-filter]").forEach((section) => {
     section.open = false;
     const cutoff = section.querySelector<HTMLInputElement>("[data-filter-cutoff]");
@@ -1394,27 +1426,30 @@ function closePerformanceFilters(restoreFocus: boolean): void {
     if (value) value.textContent = "1095";
     if (resonanceValue) resonanceValue.textContent = "1";
   });
-  updateFilterButtons();
-  if (restoreFocus) {
-    const trigger = root.querySelector<HTMLElement>(`[data-focus-key="${filterTrigger}"]`);
-    const visibleTrigger = trigger?.getClientRects().length ? trigger : root.querySelector<HTMLElement>(
-      store.getState().graphLoopOnly ? "[data-focus-key='graph-filters']" : "[data-focus-key='filters']",
-    );
-    visibleTrigger?.focus({ preventScroll: true });
-  }
+  modalHistory.close("filters");
+  if (!restoreFocus) modalTriggerKey = null;
+  render();
 }
-filterPanel.querySelector<HTMLButtonElement>("[data-filters-close]")?.addEventListener("click", () => closePerformanceFilters(true));
-filterPanel.querySelector<HTMLButtonElement>("[data-filters-release]")?.addEventListener("click", releasePerformanceFilter);
-filterPanel.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
+function setFiltersOpen(open: boolean): void {
+  if (!open) {
     closePerformanceFilters(true);
+    return;
   }
-});
+  filtersOpen = true;
+  modalHistory.push({ kind: "filters", trigger: modalTriggerKey });
+  render();
+}
+function setVoicingOpen(open: boolean): void {
+  if (voicingOpen === open) return;
+  voicingOpen = open;
+  if (open) modalHistory.push({ kind: "voicing", trigger: modalTriggerKey });
+  else modalHistory.close("voicing");
+  render();
+}
+filterModal.querySelectorAll<HTMLButtonElement>("[data-filters-close]").forEach((button) => button.addEventListener("click", () => closePerformanceFilters(true)));
+filterPanel.querySelector<HTMLButtonElement>("[data-filters-release]")?.addEventListener("click", releasePerformanceFilter);
 window.addEventListener("blur", releasePerformanceFilter);
 window.addEventListener("pagehide", releasePerformanceFilter);
-window.addEventListener("resize", sizePerformanceFilters);
 window.visualViewport?.addEventListener("resize", () => updateTonePopoverHeight(root));
 window.visualViewport?.addEventListener("scroll", () => updateTonePopoverHeight(root));
 
@@ -1543,17 +1578,18 @@ function mountStage(): void {
   }
   hitZones = buildHitZones(layout, geometry, state);
   workspaceControls.bind(shell);
+  shell.append(filterModal);
+  filterModal.classList.toggle("open", filtersOpen);
+  filterModal.setAttribute("aria-hidden", String(!filtersOpen));
   updateFilterButtons();
   shell.querySelectorAll<HTMLButtonElement>("[data-filters-toggle]").forEach((button) => button.addEventListener("click", () => {
-    filterTrigger = button.dataset.focusKey ?? "filters";
-    if (!filterPanel.hidden) closePerformanceFilters(false);
-    else {
-      filterPanel.hidden = false;
-      updateFilterButtons();
-      sizePerformanceFilters();
-      filterPanel.querySelector<HTMLButtonElement>("[data-filters-close]")?.focus({ preventScroll: true });
-    }
+    modalTriggerKey = button.dataset.focusKey ?? "filters";
+    setFiltersOpen(true);
   }));
+  shell.querySelector<HTMLButtonElement>("[data-graph-help-toggle]")?.addEventListener("click", () => {
+    graphHelpOpen = !graphHelpOpen;
+    render();
+  });
   const voicingPanel = shell.querySelector<HTMLElement>("#voicing-panel");
   if (voicingPanel) {
     bindVoicingControls(voicingPanel, () => store.getState().settings, updateSettings);
@@ -1561,29 +1597,11 @@ function mountStage(): void {
       const result = voicingPanel.querySelector<HTMLElement>(`[data-voicing-result="${part}"]`);
       if (result) result.textContent = voicingResults[part];
     }
-    const setOpen = (open: boolean) => {
-      voicingOpen = open;
-      voicingPanel.hidden = !open;
-      shell.querySelectorAll<HTMLButtonElement>("[data-voicing-toggle], [data-voicing-open-notes]").forEach((button) => button.setAttribute("aria-expanded", String(open)));
-      if (!open) shell.querySelector<HTMLElement>(`[data-focus-key="${voicingTrigger}"]`)?.focus({ preventScroll: true });
-    };
     shell.querySelectorAll<HTMLButtonElement>("[data-voicing-toggle]").forEach((button) => button.addEventListener("click", () => {
-      voicingTrigger = button.dataset.focusKey ?? "voicing";
-      setOpen(!voicingOpen);
+      modalTriggerKey = button.dataset.focusKey ?? "voicing";
+      setVoicingOpen(true);
     }));
-    shell.querySelector<HTMLButtonElement>("[data-voicing-open-notes]")?.addEventListener("click", () => {
-      voicingTrigger = "notes-voicing";
-      setOpen(true);
-      voicingPanel.querySelector<HTMLElement>("[data-voicing-close]")?.focus({ preventScroll: true });
-    });
-    voicingPanel.querySelector<HTMLButtonElement>("[data-voicing-close]")?.addEventListener("click", () => setOpen(false));
-    voicingPanel.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-      }
-    });
+    shell.querySelectorAll<HTMLButtonElement>("[data-voicing-close]").forEach((button) => button.addEventListener("click", () => setVoicingOpen(false)));
   }
   settingsPanelBindings.bindAppMenuPanel(shell);
   settingsPanelBindings.bindSettingsPanel(shell);
@@ -1595,7 +1613,6 @@ function mountStage(): void {
   bindGraphKeyboard(shell);
   bindStageKeyboard(shell, store, cancelAdd);
   stageLifecycle.mount(canvas);
-  sizePerformanceFilters();
 }
 
 window.addEventListener("keydown", (event) => {
@@ -1664,10 +1681,11 @@ function render(): void {
   const anyModalOpen = state.settings.showPanel
     || state.settings.showAppMenuPanel
     || state.settings.showPerformPanel
+    || state.settings.showEffectsPanel
+    || state.settings.showEqualizerPanel
     || state.settings.showSavedLoopsPanel
-    || state.settings.showNodeTimingPanel;
-  if (anyModalOpen) closePerformanceFilters(false);
-  const modalKey = `${state.settings.showPanel}-${state.settings.showAppMenuPanel}-${state.settings.showPerformPanel}-${state.settings.showSavedLoopsPanel}-${state.settings.showNodeTimingPanel}-${state.nodeTimingModalNodeId ?? "none"}`;
+    || state.settings.showNodeTimingPanel || voicingOpen || filtersOpen;
+  const modalKey = `${state.settings.showPanel}-${state.settings.showAppMenuPanel}-${state.settings.showPerformPanel}-${state.settings.showEffectsPanel}-${state.settings.showEqualizerPanel}-${state.settings.showSavedLoopsPanel}-${state.settings.showNodeTimingPanel}-${state.nodeTimingModalNodeId ?? "none"}-${voicingOpen}-${filtersOpen}`;
   const shellExists = !!root.querySelector(".stage-shell");
   if (toneSliderPointerId !== null && tonePopoverOpen && !anyModalOpen && shellExists) {
     patchToneSlider(root, state, loopModeEdit, undoGraphHistory.length > 0, redoGraphHistory.length > 0);
@@ -1700,9 +1718,10 @@ function render(): void {
   const oldCanvas = root.querySelector<HTMLCanvasElement>(".webgl-stage");
   const placeholderLayout = buildLayout(oldCanvas?.clientWidth ?? window.innerWidth, oldCanvas?.clientHeight ?? window.innerHeight);
   const geometry = buildSceneGeometry(state, placeholderLayout);
+  filterModal.remove();
   overlay(root, state, placeholderLayout, geometry);
-  prepareRenderedShell(root, snapshot.rhythmOpen, anyModalOpen);
   mountStage();
+  prepareRenderedShell(root, snapshot.rhythmOpen, anyModalOpen);
   restoreRenderState(root, snapshot, {
     anyModalOpen, closingModal, modalTriggerKey, tonePopoverOpen,
     selectedNodeId: state.graph.selectedNodeId,
@@ -1732,6 +1751,11 @@ store.subscribe((state, previous) => {
     if (undoGraphHistory.length > 100) undoGraphHistory.shift();
     redoGraphHistory.length = 0;
     pendingGraphHistoryEntry = null;
+  }
+});
+store.subscribe((state, previous) => {
+  if (state.settings.equalizer !== previous.settings.equalizer && chordOutput) {
+    chordOutput.setEqualizer(state.settings.equalizer);
   }
 });
 store.subscribe((state, previous) => {

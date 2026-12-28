@@ -71,7 +71,7 @@ test("picker previews follow the preference without stopping the loop", async ({
   });
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
-  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Open app menu" }).click();
   const menu = page.getByRole("dialog", { name: "App menu" });
   await menu.getByLabel("Always Play Chords").uncheck();
@@ -101,6 +101,8 @@ test("contextual and keyboard help is available without hover", async ({ page, i
   await page.goto("/");
   await page.getByRole("button", { name: "Open app menu" }).click();
   const menu = page.getByRole("dialog", { name: "App menu" });
+  await expect(menu.getByText(/previews it even while a loop is playing/)).toBeHidden();
+  await menu.getByLabel("Show help and hints").check();
   const help = menu.locator(".app-help summary");
   if (isMobile) await help.tap();
   else {
@@ -110,17 +112,22 @@ test("contextual and keyboard help is available without hover", async ({ page, i
   await expect(menu.getByText(/complete keyboard reference/)).toBeVisible();
   await expect(menu.getByText(/previews it even while a loop is playing/)).toBeVisible();
   await menu.getByRole("button", { name: "Close app menu" }).click();
-  await expect(page.locator(".graph-extra-help")).toContainText("Fit shows the whole loop");
+  await expect(page.locator(".graph-extra-help")).toBeHidden();
+  await page.getByRole("button", { name: "Show graph help" }).click();
+  await expect(page.locator(".graph-extra-help")).toBeVisible();
   const graphHelp = page.locator(".graph-keyboard summary");
-  if (isMobile) await graphHelp.tap();
+  if (isMobile) {
+    await graphHelp.focus();
+    await page.keyboard.press("Enter");
+  }
   else {
     await graphHelp.focus();
     await page.keyboard.press("Enter");
   }
   await expect(page.locator(".graph-keyboard-content")).toContainText("Delete or Backspace");
   await expect(page.locator(".graph-keyboard-content")).toContainText("Space starts or pauses");
-  await page.getByRole("button", { name: "Open loop editor" }).click();
-  const filters = page.getByRole("button", { name: /^Filters/ });
+  await page.keyboard.press("Escape");
+  const filters = page.locator(".transport").getByRole("button", { name: /^Filters/ });
   if (isMobile) await filters.tap();
   else {
     await filters.focus();

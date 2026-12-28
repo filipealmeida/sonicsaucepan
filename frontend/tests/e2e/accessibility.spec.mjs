@@ -29,8 +29,7 @@ test("keyboard-only editing, voicing, saving and recovering a loop", async ({ pa
   await tabUntil(page, "[data-focus-key='graph-add']");
   await page.keyboard.press("Enter");
   await expect(page.locator(".step-chip")).toHaveCount(2);
-  await tabUntil(page, ".open-editor");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
   await tabUntil(page, ".loop-actions summary");
   await page.keyboard.press("Enter");
   await tabUntil(page, "[data-focus-key='add-initial']");
@@ -51,14 +50,11 @@ test("keyboard-only editing, voicing, saving and recovering a loop", async ({ pa
   await expect(page.getByRole("button", { name: "Pause loop" })).toBeFocused();
   await tabUntil(page, "[data-focus-key='voicing']");
   await page.keyboard.press("Enter");
-  const voicing = page.getByRole("region", { name: "Voicing", exact: true });
-  await expect(voicing).not.toHaveAttribute("aria-modal");
+  const voicing = page.getByRole("dialog", { name: "Voicing", exact: true });
+  await expect(voicing).toHaveAttribute("aria-modal", "true");
   await tabUntil(page, "[data-focus-key='voicing-chord-range']");
   await page.keyboard.press("ArrowRight");
   await expect(voicing.getByLabel("Chord voicing slider")).toHaveAttribute("aria-valuetext", "+1 octaves");
-  await tabUntil(page, "[data-focus-key='play']");
-  await expect(page.locator("[data-focus-key='play']")).toBeFocused();
-  await tabUntil(page, "[data-focus-key='voicing-chord-range']");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-focus-key='voicing']")).toBeFocused();
   await tabUntil(page, "[data-focus-key='play']");
@@ -113,6 +109,38 @@ test("keyboard focus is visible and named dialogs have ordered focus and Escape 
   await expect(page.locator(trigger)).toBeFocused();
 });
 
+test("long dialogs and key controls keep their headings and close buttons accessible", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open app menu" }).click();
+  const menu = page.getByRole("dialog", { name: "App menu" });
+  await menu.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  const menuHeader = menu.locator(".settings-header");
+  expect((await menuHeader.boundingBox()).y).toBeGreaterThanOrEqual((await menu.boundingBox()).y);
+  await expect(menu.getByRole("button", { name: "Close app menu" })).toBeInViewport();
+  await menu.getByRole("button", { name: "Close app menu" }).click();
+
+  await page.locator("[data-focus-key='key']").click();
+  const key = page.getByRole("dialog", { name: "Key and tempo" });
+  await expect(key.getByRole("heading", { name: "Key & tempo" })).toBeVisible();
+  await key.getByText("Rhythm / timing").click();
+  await key.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await key.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(key.getByRole("button", { name: "Close key and tempo" })).toBeInViewport();
+  expect((await key.locator(".tone-popover-heading").boundingBox()).y).toBeGreaterThanOrEqual((await key.boundingBox()).y);
+  await key.getByRole("button", { name: "Close key and tempo" }).click();
+
+  await page.locator(".canvas-empty-add").click();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-focus-key='edit-node']").click();
+  const details = page.getByRole("dialog", { name: "Chord details" });
+  await details.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await details.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(details.getByRole("button", { name: "Close chord details" })).toBeInViewport();
+  expect((await details.locator(".settings-header").boundingBox()).y).toBeGreaterThanOrEqual((await details.boundingBox()).y);
+});
+
 test("unsaved-load decision names its action, preserves edits, and restores focus on Escape and backdrop dismissal", async ({ page }) => {
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
@@ -122,7 +150,7 @@ test("unsaved-load decision names its action, preserves edits, and restores focu
   await name.fill("Source loop");
   await loops.getByRole("button", { name: "Save new loop" }).click();
   await loops.getByRole("button", { name: "Close saved loops" }).click();
-  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.keyboard.press("Escape");
   await page.getByText("Loop actions", { exact: true }).click();
   await page.getByRole("button", { name: "Clear workspace" }).click();
   const clearDecision = page.locator("dialog.unsaved-changes-dialog");

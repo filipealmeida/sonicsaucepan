@@ -81,7 +81,8 @@ export function patchOpenModal(
   }
   // Patch dynamic label text inside the open modal without rebuilding its DOM.
   const s = state.settings;
-  if (s.showPerformPanel) {
+  root.querySelector(".stage-shell")?.classList.toggle("show-context-help", s.showContextHelp);
+  if (s.showPerformPanel || s.showEffectsPanel) {
     for (const [key, value] of Object.entries(soundSummaries(s))) {
       const element = root.querySelector<HTMLElement>(`[data-sound-summary='${key}']`);
       if (element) element.textContent = value;

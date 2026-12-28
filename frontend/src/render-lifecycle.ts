@@ -65,7 +65,6 @@ export function prepareRenderedShell(root: HTMLElement, rhythmOpen: boolean, any
     root.querySelector<HTMLElement>(".debug-footer"),
     root.querySelector<HTMLElement>(".app-header"),
     root.querySelector<HTMLElement>(".workspace"),
-    root.querySelector<HTMLElement>(".voicing-panel"),
     root.querySelector<HTMLElement>(".transport"),
   ];
   for (const element of bgElements) {

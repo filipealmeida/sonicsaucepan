@@ -1,6 +1,6 @@
 import type { AppState } from "./app-state";
 import { graphHeadIds } from "./loop-graph";
-import { currentPerformStepMs, type PerformTrackState } from "./playback-step";
+import { currentPerformStepBeats, type PerformTrackState } from "./playback-step";
 
 type PlaybackControllerOptions = {
   getState: () => AppState;
@@ -9,25 +9,28 @@ type PlaybackControllerOptions = {
   onStart: () => void;
   onStop: () => void;
   updatePlayingSteps: () => void;
-  performStep: (track: PerformTrackState) => void;
-  metronome: { start: () => void; stop: () => void };
+  performStep: (track: PerformTrackState, startTime: number) => void;
+  metronome: { step: (eighth: number, startTime: number) => void };
+  audioTime: () => number;
   setStatus: (status: string) => void;
   setTimeout: (callback: () => void, delay: number) => number;
   clearTimeout: (id: number) => void;
 };
 
 export function createPlaybackController(options: PlaybackControllerOptions) {
+  const ticksPerBeat = 8;
+  const audioLeadMs = 50;
   let playing = false;
+  let timerId: number | null = null;
+  let tick = 0;
+  let deadlineMs = 0;
   const tracks: Record<number, PerformTrackState> = {};
+  const nextSteps = new Map<number, number>();
 
   function stop(): void {
-    options.metronome.stop();
-    Object.values(tracks).forEach((track) => {
-      if (track.timerId !== null) {
-        options.clearTimeout(track.timerId);
-        track.timerId = null;
-      }
-    });
+    if (timerId !== null) options.clearTimeout(timerId);
+    timerId = null;
+    nextSteps.clear();
     Object.keys(tracks).forEach((key) => {
       delete tracks[Number(key)];
     });
@@ -35,15 +38,32 @@ export function createPlaybackController(options: PlaybackControllerOptions) {
     options.onStop();
   }
 
-  function schedule(track: PerformTrackState): void {
+  function step(): void {
     if (!playing) return;
-    const delayMs = currentPerformStepMs(track, options.getState());
-    track.timerId = options.setTimeout(() => {
-      if (!playing) return;
+    // Keep normal callback jitter out of the tempo; rebase all sections together
+    // after a stall rather than replaying a burst of overdue notes.
+    const now = options.audioTime() * 1000;
+    if (now > deadlineMs + audioLeadMs) deadlineMs = now;
+    const startTime = (deadlineMs + audioLeadMs) / 1000;
+    Object.values(tracks).forEach((track) => {
+      if (!playing || tracks[track.headId] !== track) return;
+      if ((nextSteps.get(track.headId) ?? Infinity) > tick) return;
+      options.performStep(track, startTime);
+      if (!playing || tracks[track.headId] !== track) return;
       track.stepCount += 1;
-      options.performStep(track);
-      schedule(track);
-    }, delayMs);
+      nextSteps.set(track.headId, tick + currentPerformStepBeats(track, options.getState()) * ticksPerBeat);
+    });
+    if (tick % 4 === 0) options.metronome.step(tick / 4, startTime);
+    if (!playing) return;
+    const { bpm, swing } = options.getState().settings;
+    const beatMs = 60000 / Math.min(240, Math.max(40, bpm));
+    const swingRatio = Math.min(0.75, Math.max(0, swing / 100));
+    const multiplier = Math.floor(tick / ticksPerBeat) % 2 === 0
+      ? 1 + swingRatio * 0.5
+      : 1 - swingRatio * 0.5;
+    deadlineMs += beatMs * multiplier / ticksPerBeat;
+    tick += 1;
+    timerId = options.setTimeout(step, Math.max(0, deadlineMs - options.audioTime() * 1000));
   }
 
   function startTrack(headId: number, pulseColorIndex: number, cursorNodeId: number | null = null): void {
@@ -54,12 +74,10 @@ export function createPlaybackController(options: PlaybackControllerOptions) {
       stepCount: 0,
       beatWithinChord: 0,
       currentChordSteps: 1,
-      timerId: null,
       transition: null,
     };
     tracks[headId] = track;
-    options.performStep(track);
-    schedule(track);
+    nextSteps.set(headId, Math.ceil(tick / ticksPerBeat) * ticksPerBeat);
   }
 
   function start(resetCursor = true): void {
@@ -69,10 +87,12 @@ export function createPlaybackController(options: PlaybackControllerOptions) {
     if (headIds.length === 0 || !options.prepareAudio()) return;
     options.onStart();
     playing = true;
+    tick = 0;
+    deadlineMs = options.audioTime() * 1000;
     headIds.forEach((headId, headIndex) => {
       startTrack(headId, headIndex, resetCursor ? null : (previousTracks[headId]?.cursorNodeId ?? null));
     });
-    options.metronome.start();
+    step();
   }
 
   function toggle(): void {
@@ -92,15 +112,20 @@ export function createPlaybackController(options: PlaybackControllerOptions) {
   }
 
   function syncTracks(): void {
+    if (!playing) return;
     const headIds = graphHeadIds(options.getState().graph);
     Object.values(tracks).forEach((track) => {
       if (headIds.includes(track.headId)) return;
-      if (track.timerId !== null) options.clearTimeout(track.timerId);
+      nextSteps.delete(track.headId);
       delete tracks[track.headId];
     });
     headIds.forEach((headId, index) => {
       if (!tracks[headId]) startTrack(headId, index);
     });
+    if (headIds.length === 0) {
+      stop();
+      return;
+    }
     options.updatePlayingSteps();
   }
 

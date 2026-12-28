@@ -1,4 +1,4 @@
-import type { EffectOption, EffectRack, WaveformOption } from "./app-state";
+import type { EffectOption, EffectRack, EqualizerSettings, WaveformOption } from "./app-state";
 
 type EnvelopeParams = {
   attackSec: number;
@@ -85,9 +85,9 @@ function midiToFrequency(midi: number): number {
 
 export function renderBassAudio(
   context: AudioContext, midiNotes: number[], beatMs: number,
-  options?: { velocity?: number; humanize?: boolean; accent?: number; humanizeAmount?: number },
+  options?: { velocity?: number; humanize?: boolean; accent?: number; humanizeAmount?: number; startTime?: number },
 ): void {
-  const now = context.currentTime;
+  const now = Math.max(context.currentTime, options?.startTime ?? context.currentTime);
   const sustainSec = Math.max(0.07, (beatMs * 0.78) / 1000);
   const velocity = clamp(options?.velocity ?? 1, 0.2, 1.2);
   const accent = clamp(options?.accent ?? 1, 0.6, 1.15);
@@ -131,14 +131,14 @@ export function renderBassAudio(
 
 export function renderChordAudio(
   context: AudioContext, midiNotes: number[], waveform: WaveformOption, effects: EffectOption,
-  options?: { sustainMs?: number; velocity?: number; humanize?: boolean; humanizeAmount?: number; layerWidth?: number; effectRack?: EffectRack; output?: AudioNode; arpeggiate?: boolean },
+  options?: { sustainMs?: number; velocity?: number; humanize?: boolean; humanizeAmount?: number; layerWidth?: number; effectRack?: EffectRack; output?: AudioNode; arpeggiate?: boolean; startTime?: number },
 ): void {
   if (midiNotes.length === 0) {
     return;
   }
   const orderedNotes = options?.arpeggiate ? [...midiNotes].sort((a, b) => a - b) : midiNotes;
   const frequencies = orderedNotes.map(midiToFrequency);
-  const now = context.currentTime;
+  const now = Math.max(context.currentTime, options?.startTime ?? context.currentTime);
   // sustain until just before the next chord; default to 1.1s for manual preview
   const sustainSec = options?.sustainMs !== undefined ? options.sustainMs / 1000 : 1.1;
   const velocity = clamp(options?.velocity ?? 1, 0.25, 1.25);
@@ -202,6 +202,7 @@ export type PerformanceFilter = typeof PERFORMANCE_FILTER_TYPES[number];
 export function createChordOutput(context: AudioContext): {
   input: GainNode;
   setFilter: (type: PerformanceFilter, active: boolean, cutoff: number, resonance: number) => void;
+  setEqualizer: (settings: EqualizerSettings) => void;
 } {
   function createFilter(type: PerformanceFilter) {
     const input = context.createGain();
@@ -238,11 +239,29 @@ export function createChordOutput(context: AudioContext): {
   for (let index = 0; index < PERFORMANCE_FILTER_TYPES.length - 1; index += 1) {
     filters[PERFORMANCE_FILTER_TYPES[index]].output.connect(filters[PERFORMANCE_FILTER_TYPES[index + 1]].input);
   }
-  filters.notch.output.connect(context.destination);
+  const low = context.createBiquadFilter();
+  const mid = context.createBiquadFilter();
+  const high = context.createBiquadFilter();
+  low.type = "lowshelf";
+  mid.type = "peaking";
+  high.type = "highshelf";
+  low.frequency.setValueAtTime(200, context.currentTime);
+  mid.frequency.setValueAtTime(1000, context.currentTime);
+  mid.Q.setValueAtTime(1, context.currentTime);
+  high.frequency.setValueAtTime(4000, context.currentTime);
+  filters.notch.output.connect(low);
+  low.connect(mid);
+  mid.connect(high);
+  high.connect(context.destination);
   return {
     input: filters.lowpass.input,
     setFilter(type, active, cutoff, resonance) {
       filters[type].set(active, cutoff, resonance);
+    },
+    setEqualizer(settings) {
+      for (const [filter, gain] of [[low, settings.low], [mid, settings.mid], [high, settings.high]] as const) {
+        filter.gain.setTargetAtTime(clamp(gain, -12, 12), context.currentTime, 0.02);
+      }
     },
   };
 }

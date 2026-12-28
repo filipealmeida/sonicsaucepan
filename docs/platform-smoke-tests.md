@@ -15,9 +15,10 @@
   suspends Web Audio, and sends MIDI CC123 (All Notes Off) on configured
   channels. Foregrounding never automatically restarts. Tap Play to restart
   from the loop heads; edits remain saved. No background service is provided.
-- **Screen wake:** no wake-lock request, keep-screen-on flag, or automatic
-  unlock. The screen may dim/lock according to OS settings. Set a longer
-  timeout for performance; locking should follow the background policy.
+- **Screen wake:** while a loop plays, the web app requests a screen wake lock
+  when the browser supports it; pausing or backgrounding releases it. Browser
+  support, permissions, battery settings and the OS can prevent or release the
+  lock. There is no automatic unlock or native keep-screen-on guarantee.
 - **Audio routing:** the browser/OS chooses speaker, wired/USB or Bluetooth
   output. No in-app output selector or audio-focus service is implemented.
   Routing changes may interrupt Web Audio; if its state becomes non-running,
@@ -61,7 +62,7 @@ on **both** Android variants; do not substitute debug for release.
 | L1 | W, D/R | Play, switch tab / press Home or open another Android activity for 30 seconds, return. | Scheduling stops and audio suspends; MIDI CC123 sent when connected. Visible “Playback paused in background” status; no automatic restart or catch-up burst. Tap Play restores playback from loop heads once. | MIDI/audio observation + status; web visibility test and native Home test. |
 | L2 | D/R | Rotate five times; background/foreground three times; Back out and relaunch. Force-stop **only the test app**, then relaunch. | No crash/duplicate scheduler/listener; saved graph/settings retained. Recreated process starts paused; reconnect MIDI explicitly. Back/relaunch does not promise an in-memory cursor. | UI, filtered logcat, saved graph. |
 | L3 | D/R | On disposable Android devices with backup enabled, save a named loop, perform a cloud backup/restore and a device-to-device transfer separately, then open the restored app. | Neither transfer restores the saved loop or settings. Existing backups made by older app versions are not deleted by this change. | Record OS/device, backup and transfer method, and restored app state; do not use personal data. |
-| S1 | W, D/R | On an isolated test device set a 30-second screen timeout; leave playback untouched for 45 seconds, then manually lock/unlock. Restore timeout afterward. | App does not request a wake lock or keep-screen-on. If OS locks/hides it, playback pauses; unlock does not auto-resume. Timing of browser dimming is OS-dependent, not an app guarantee. | OS display state + audio/MIDI/status; record timeout. |
+| S1 | W, D/R | On an isolated test device set a 30-second screen timeout; leave playback untouched for 45 seconds, pause and wait again, then manually lock/unlock during playback. Restore timeout afterward. | In a browser supporting and granting screen wake lock, the display stays awake during foreground playback and may sleep after pause. Unsupported or denied locks do not prevent playback. If OS locks/hides the app, playback pauses; unlock does not auto-resume. Native WebView behavior and OS overrides are not guaranteed. | OS display state + audio/MIDI/status; record timeout, browser support and device settings. |
 | R1 | W, D/R | Play through speaker, then wired/USB headphones; connect/disconnect while playing. Adjust system media volume. | Output follows OS route; no duplicate/unexpected playback. If context is interrupted, actionable status and explicit Play recovery. No in-app route-selection claim. | Physical listening; route/volume recorded. |
 | R2 | W, D/R | Pair Bluetooth audio, switch speaker/Bluetooth, disconnect; receive an interruption/call on a test device. | Follow OS focus/routing rules. Non-running audio context pauses with recovery status; no automatic background playback. Record Bluetooth latency rather than claiming low latency. | Physical listening and context/status; emulator insufficient. |
 | B1 | W | Run typecheck and production build, serve the built `dist`, repeat A1/M2/L1. | No TypeScript/bundler/import failures; production assets load (not just Vite dev). | Build log + production smoke. |
@@ -195,8 +196,8 @@ or the keystore.
 
 Build artifacts:
 
-- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.3-debug.apk`
-- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.3.apk`
+- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.4-debug.apk`
+- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.4.apk`
 - `android/app/build/outputs/bundle/release/app-release.aab`
 
 Names can change with `versionName`; consult `output-metadata.json`.
@@ -208,7 +209,7 @@ for every operation when more than one device is attached. For an emulator,
 start an existing AVD and wait for `getprop sys.boot_completed` to return `1`.
 
 ```bash
-adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.3-debug.apk
+adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.4-debug.apk
 adb -s SERIAL shell am start -n com.sonicsaucepan.app.debug/com.sonicsaucepan.app.MainActivity
 ```
 

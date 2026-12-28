@@ -17,61 +17,54 @@ async function moduleUrl(name) {
 }
 const { createMetronomeClock } = await import(await moduleUrl("metronome-clock"));
 
-test("metronome schedules swung clicks, disables swing for sub-beat chords and cancels its timer", () => {
+test("metronome follows supplied transport positions and timestamps, including compound accents", () => {
   const state = {
     graph: { nodes: { 0: { id: 0 } } },
     settings: { bpm: 120, swing: 50, timeSignature: "6/8", metronomeEnabled: true, metronomeBeat: "eighth", metronomeSound: "click", drumsMidiChannel: 10, beatsPerChord: 4 },
   };
   const events = [];
-  let callback;
-  let delay;
-  let cleared;
   const clock = createMetronomeClock({
-    getState: () => state, isPlaying: () => true, primaryCursor: () => 0, audioContext: () => null,
+    getState: () => state, isPlaying: () => true, audioContext: () => null,
     sendTimedNotes: (...args) => events.push(args),
-    setTimeout: (next, ms) => { callback = next; delay = ms; return 42; },
-    clearTimeout: (id) => { cleared = id; },
   });
 
-  clock.start();
-  assert.deepEqual(events[0], [[37], 10, 50, 112, "Metronome"]);
-  assert.equal(delay, 312.5);
-  callback();
-  callback();
-  callback();
-  assert.deepEqual(events[3], [[37], 10, 50, 112, "Metronome"]);
-  assert.equal(delay, 187.5);
+  clock.step(0, 3);
+  assert.deepEqual(events[0], [[37], 10, 50, 112, "Metronome", 3]);
+  clock.step(1, 3.3125);
+  clock.step(2, 3.625);
+  clock.step(3, 3.8125);
+  assert.deepEqual(events[3], [[37], 10, 50, 112, "Metronome", 3.8125]);
   state.graph.nodes[0].beatsPerChordOverride = 0.5;
-  callback();
-  assert.equal(delay, 250);
-  clock.stop();
-  assert.equal(cleared, 42);
+  clock.step(4, 4);
+  assert.deepEqual(events[4], [[42], 10, 50, 82, "Metronome", 4]);
 });
 
-test("metronome reads tempo, spacing and signature while running", () => {
+test("rhythm sound, spacing and signature change live without restarting the bar", () => {
   const state = {
     graph: { nodes: { 0: { id: 0 } } },
     settings: { bpm: 120, swing: 0, timeSignature: "4/4", metronomeEnabled: false, metronomeBeat: "quarter", metronomeSound: "click", drumsMidiChannel: 10, beatsPerChord: 4 },
   };
   const events = [];
-  let callback;
-  let delay;
+  let playing = true;
   const clock = createMetronomeClock({
-    getState: () => state, isPlaying: () => true, primaryCursor: () => 0, audioContext: () => null,
+    getState: () => state, isPlaying: () => playing, audioContext: () => null,
     sendTimedNotes: (...args) => events.push(args),
-    setTimeout: (next, ms) => { callback = next; delay = ms; return 1; }, clearTimeout: () => {},
   });
-  clock.start();
-  assert.equal(delay, 250);
-  state.settings.bpm = 60;
+  clock.step(0, 0);
+  assert.equal(events.length, 0);
   state.settings.metronomeEnabled = true;
+  clock.step(1, 0.25);
+  assert.equal(events.length, 0, "quarter clicks must not play at an offbeat");
   state.settings.metronomeBeat = "eighth";
   state.settings.timeSignature = "6/8";
-  callback();
-  assert.equal(delay, 500);
+  clock.step(2, 0.5);
   assert.equal(events.length, 1);
-  callback();
-  callback();
-  assert.deepEqual(events[2], [[37], 10, 50, 112, "Metronome"]);
-  clock.stop();
+  clock.step(3, 0.75);
+  assert.deepEqual(events[1], [[37], 10, 50, 112, "Metronome", 0.75]);
+  state.settings.metronomeSound = "backbeat";
+  clock.step(4, 1);
+  assert.deepEqual(events[2], [[42], 10, 50, 70, "Drums", 1]);
+  playing = false;
+  clock.step(6, 1.5);
+  assert.equal(events.length, 3);
 });

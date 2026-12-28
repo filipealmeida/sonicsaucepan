@@ -12,7 +12,6 @@ export type PerformTrackState = {
   stepCount: number;
   beatWithinChord: number;
   currentChordSteps: number;
-  timerId: number | null;
   transition: { fromId: number; toId: number; startMs: number } | null;
 };
 type PerformStepOptions = {
@@ -22,33 +21,25 @@ type PerformStepOptions = {
     humanizeAmount?: number; layerWidth?: number; playbackGraph?: LoopGraph;
     pulseNodeId?: number; pulseColorIndex?: number;
     arpeggiate?: boolean;
+    startTime?: number;
   }) => void;
   playBassNotes: (notes: number[], beatMs: number, options?: {
     velocity?: number; humanize?: boolean; accent?: number; humanizeAmount?: number;
+    startTime?: number;
   }) => void;
   reportBassVoicing?: (notes: number[], unshifted: number[], nodeId: number) => void;
   reducedMotion: boolean;
   now: () => number;
+  startTime?: number;
 };
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export function currentPerformStepMs(track: PerformTrackState, state: AppState): number {
-  const { bpm, swing } = state.settings;
+export function currentPerformStepBeats(track: PerformTrackState, state: AppState): number {
   const bpc = effectiveBeatsPerChordForNode(state, track.cursorNodeId);
-  // For sub-beat values the timer fires every bpc beats; for whole beats it fires every 1 beat.
-  const stepBeats = bpc < 1 ? bpc : 1;
-  const beatMs = 60000 / clamp(bpm, 40, 240);
-  const stepMs = beatMs * stepBeats;
-  if (swing <= 0 || stepBeats < 1) {
-    return stepMs;
-  }
-  const swingRatio = clamp(swing / 100, 0, 0.75);
-  const isOddStep = track.stepCount % 2 === 1;
-  const multiplier = isOddStep ? 1 - swingRatio * 0.5 : 1 + swingRatio * 0.5;
-  return stepMs * multiplier;
+  return Math.min(bpc, 1);
 }
 
 export function performStep(track: PerformTrackState, state: AppState, options: PerformStepOptions): void {
@@ -97,6 +88,7 @@ export function performStep(track: PerformTrackState, state: AppState, options: 
       humanizeAmount: humanizeDepth,
       layerWidth,
       arpeggiate: state.settings.chordPlaybackStyle === "arpeggio",
+      startTime: options.startTime,
       pulseNodeId: track.cursorNodeId,
       pulseColorIndex: track.pulseColorIndex,
     });
@@ -115,6 +107,7 @@ export function performStep(track: PerformTrackState, state: AppState, options: 
         accent: chordAccent,
         humanize: true,
         humanizeAmount: humanizeDepth,
+        startTime: options.startTime,
       });
     } else if (!nodeMuted && customPlayback && customPlayback.midiNotes.length > 0) {
       const bassNotes = computeBassNotesFromRootMidi(customPlayback.midiNotes[0], bassPreset, 0, stepsPerChord, state.settings.bassVoicing);
@@ -124,6 +117,7 @@ export function performStep(track: PerformTrackState, state: AppState, options: 
         accent: chordAccent,
         humanize: true,
         humanizeAmount: humanizeDepth,
+        startTime: options.startTime,
       });
     }
   } else {
@@ -147,6 +141,7 @@ export function performStep(track: PerformTrackState, state: AppState, options: 
         accent: beatAccent,
         humanize: true,
         humanizeAmount: humanizeDepth,
+        startTime: options.startTime,
       });
     } else if (!nodeMuted && customPlayback && customPlayback.midiNotes.length > 0) {
       const bassNotes = computeBassNotesFromRootMidi(customPlayback.midiNotes[0], bassPreset, beatWithinChord, stepsPerChord, state.settings.bassVoicing);
@@ -158,6 +153,7 @@ export function performStep(track: PerformTrackState, state: AppState, options: 
         accent: beatAccent,
         humanize: true,
         humanizeAmount: humanizeDepth,
+        startTime: options.startTime,
       });
     }
   }

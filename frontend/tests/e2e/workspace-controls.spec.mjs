@@ -1,8 +1,57 @@
 import { expect, test } from "@playwright/test";
+import { installPlaybackClock } from "./playback-clock.mjs";
 
 const graph = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("sonic-saucepan-session-graph-v1")));
 const keyButton = (page) => page.getByRole("button", { name: /Change key and tempo/ });
 const popover = (page) => page.getByRole("dialog", { name: "Key and tempo" });
+
+test("progression plus appends to the chosen loop and selects the new chord", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".canvas-empty-add").click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Play loop" }).click();
+  await page.getByRole("button", { name: "Add chord to loop 1" }).click();
+  await expect(page.locator(".progression-group").first().locator(".step-chip")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  const secondChord = page.locator("[data-chord-index]").nth(1);
+  const name = await secondChord.locator("strong").innerText();
+  await secondChord.click();
+
+  await page.locator(".loop-actions summary").click();
+  await page.getByRole("button", { name: "Add parallel loop" }).click();
+  await page.locator("[data-chord-index]").nth(2).click();
+  await expect(page.locator(".progression-group")).toHaveCount(2);
+  const firstLoop = page.locator(".progression-group").first();
+  const secondLoop = page.locator(".progression-group").nth(1);
+  const before = await graph(page);
+  const firstHead = before.headIds[0];
+  const lastId = before.nodes[firstHead].nextId;
+  const secondHead = before.headIds[1];
+  await firstLoop.getByRole("button", { name: "Add chord to loop 1" }).click();
+  const after = await graph(page);
+  const addedId = after.selectedNodeId;
+  expect(after.nodes[lastId].nextId).toBe(addedId);
+  expect(after.nodes[addedId].nextId).toBe(firstHead);
+  expect(after.nodes[addedId].chordName).toBe(before.nodes[lastId].chordName);
+  expect(after.nodes[secondHead]).toEqual(before.nodes[secondHead]);
+  await expect(firstLoop.locator(".step-chip")).toHaveCount(3);
+  await expect(secondLoop.locator(".step-chip")).toHaveCount(1);
+  await expect(firstLoop.locator(".step-chip.selected")).toContainText(name);
+  await expect(firstLoop.locator(".step-chip.selected")).toBeFocused();
+  await expect(page.locator(".picker-choice-row")).toContainText(`Replace ${name} with`);
+
+  await page.locator("[data-chord-index]").first().click();
+  await expect(firstLoop.locator(".step-chip.selected")).toContainText("C");
+  await page.getByRole("button", { name: "Undo graph edit" }).click();
+  await expect(firstLoop.locator(".step-chip.selected")).toContainText(name);
+  await page.getByRole("button", { name: "Undo graph edit" }).click();
+  await expect(firstLoop.locator(".step-chip")).toHaveCount(2);
+
+  await page.locator("[data-action='loop-mode']").click();
+  await secondLoop.getByRole("button", { name: "Add chord to loop 2" }).click();
+  await expect(secondLoop.locator(".step-chip")).toHaveCount(2);
+  await expect(secondLoop.locator(".step-chip.selected")).toBeFocused();
+});
 
 test("voicing dials update playback, compact piano and saved loops", async ({ page }) => {
   await page.addInitScript(() => {
@@ -28,7 +77,7 @@ test("voicing dials update playback, compact piano and saved loops", async ({ pa
   await midi.getByLabel("MIDI", { exact: true }).check();
   await midi.getByRole("button", { name: "Close settings" }).click();
   await page.locator(".transport").getByRole("button", { name: "Voicing" }).click();
-  const voicing = page.getByRole("region", { name: "Voicing", exact: true });
+  const voicing = page.getByRole("dialog", { name: "Voicing", exact: true });
   await voicing.getByLabel("Chord voicing mode").selectOption("note");
   const chordDial = voicing.getByRole("slider", { name: "Chord voicing dial" });
   const box = await chordDial.boundingBox();
@@ -48,7 +97,7 @@ test("voicing dials update playback, compact piano and saved loops", async ({ pa
   for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
   await expect(bassDial).toHaveAttribute("aria-valuetext", "G2");
   await voicing.getByRole("button", { name: "Close voicing" }).click();
-  await page.getByRole("button", { name: "Open loop editor" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /CHORD NOTES/ }).click();
   await page.getByRole("button", { name: "Compact", exact: true }).click();
   await expect(page.getByRole("group", { name: "Piano voicing: G3, C4, E4" })).toBeVisible();
@@ -77,12 +126,7 @@ test("voicing dials update playback, compact piano and saved loops", async ({ pa
 });
 
 test("live voicing changes apply at the next unscheduled bass beat and chord boundary", async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__voicingMidi = [];
-    Object.defineProperty(navigator, "requestMIDIAccess", {
-      value: async () => ({ outputs: new Map([["keys", { id: "keys", name: "Test keys", send(data) { window.__voicingMidi.push(data); } }]]), onstatechange: null }),
-    });
-  });
+  await installPlaybackClock(page, "__voicingMidi");
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
   await page.evaluate(() => {
@@ -104,11 +148,12 @@ test("live voicing changes apply at the next unscheduled bass beat and chord bou
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__voicingMidi = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
+  await page.clock.runFor(60);
   const notes = () => page.evaluate(() => window.__voicingMidi.filter((data) => data[0] === 144 || data[0] === 145).map((data) => data.slice(0, 2)));
   expect(await notes()).toEqual([[144, 60], [144, 64], [144, 67], [144, 72], [145, 36]]);
   const trigger = page.locator(".transport").getByRole("button", { name: "Voicing" });
   await trigger.click();
-  const panel = page.getByRole("region", { name: "Voicing", exact: true });
+  const panel = page.getByRole("dialog", { name: "Voicing", exact: true });
   await panel.getByLabel("Chord voicing mode").selectOption("note");
   const chordSlider = panel.getByLabel("Chord voicing slider");
   await chordSlider.focus();
@@ -120,7 +165,7 @@ test("live voicing changes apply at the next unscheduled bass beat and chord bou
   await bassSlider.fill("43");
   await expect(bassSlider).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(page.locator(".transport [data-action='perform']")).toHaveAttribute("aria-label", "Pause loop");
   await page.clock.runFor(500);
   expect(await notes()).toEqual([[144, 60], [144, 64], [144, 67], [144, 72], [145, 36], [145, 60]]);
   await page.clock.runFor(500);
@@ -134,18 +179,14 @@ test("live voicing changes apply at the next unscheduled bass beat and chord bou
   await page.clock.runFor(1000);
   await expect(panel.locator("[data-voicing-result='chord']")).toContainText("MIDI limit constrained");
   await expect(panel.locator("[data-voicing-result='bass']")).toContainText("MIDI limit constrained");
+  await panel.getByRole("button", { name: "Close voicing" }).click();
   await page.getByRole("button", { name: "Pause loop" }).click();
   await expect(page.getByRole("button", { name: "Play loop" })).toBeVisible();
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeHidden();
 });
 
 test("parallel arpeggios retain scheduled notes and adopt voicing at their own boundaries", async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__voicingMidi = [];
-    Object.defineProperty(navigator, "requestMIDIAccess", {
-      value: async () => ({ outputs: new Map([["keys", { id: "keys", name: "Test keys", send(data) { window.__voicingMidi.push(data); } }]]), onstatechange: null }),
-    });
-  });
+  await installPlaybackClock(page, "__voicingMidi");
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
   await page.evaluate(() => {
@@ -171,10 +212,11 @@ test("parallel arpeggios retain scheduled notes and adopt voicing at their own b
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.evaluate(() => { window.__voicingMidi = []; });
   await page.getByRole("button", { name: "Play loop" }).click();
+  await page.clock.runFor(60);
   const notes = () => page.evaluate(() => window.__voicingMidi.filter((data) => data[0] === 144 || data[0] === 145).map((data) => data.slice(0, 2)));
   expect(await notes()).toEqual([[144, 60], [145, 36], [144, 62], [145, 38]]);
   await page.locator(".transport").getByRole("button", { name: "Voicing" }).click();
-  const panel = page.getByRole("region", { name: "Voicing", exact: true });
+  const panel = page.getByRole("dialog", { name: "Voicing", exact: true });
   await panel.getByLabel("Chord voicing mode").selectOption("note");
   await panel.getByLabel("Chord voicing slider").fill("55");
   await panel.getByLabel("Bass voicing mode").selectOption("note");
@@ -185,25 +227,26 @@ test("parallel arpeggios retain scheduled notes and adopt voicing at their own b
   expect((await notes()).slice(-2)).toEqual([[144, 55], [145, 48]]);
   await page.clock.runFor(500);
   expect((await notes()).slice(-2)).toEqual([[144, 57], [145, 50]]);
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await expect(page.locator(".transport [data-action='perform']")).toHaveAttribute("aria-label", "Pause loop");
 });
 
 for (const width of [360, 390, 1280]) {
-  test(`voicing remains non-modal and keyboard operable at ${width}px`, async ({ page }, testInfo) => {
+  test(`voicing is modal and keyboard operable at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
     await page.goto("/");
     await page.locator(".canvas-empty-add").click();
     const trigger = page.locator(".transport").getByRole("button", { name: "Voicing" });
     await trigger.focus();
     await page.keyboard.press("Enter");
-    const panel = page.getByRole("region", { name: "Voicing", exact: true });
+    const panel = page.getByRole("dialog", { name: "Voicing", exact: true });
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
     await expect(panel).toBeVisible();
     const graphBox = await page.locator(".graph-panel").boundingBox();
-    const transportBox = await page.locator(".transport").boundingBox();
     const panelBox = await panel.boundingBox();
     expect(graphBox.height).toBeGreaterThan(100);
-    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(transportBox.y + 1);
+    expect(panelBox.y).toBeGreaterThanOrEqual(0);
+    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(width === 1280 ? 800 : 844);
+    await expect(page.locator(".workspace")).toHaveAttribute("inert", "");
     for (const button of [trigger, panel.getByRole("button", { name: "Lower chord voicing" }), panel.getByRole("button", { name: "Raise bass voicing" })]) {
       const box = await button.boundingBox();
       expect(box.width).toBeGreaterThanOrEqual(44);
@@ -234,16 +277,16 @@ test("loop-only view keeps voicing and transport controls available", async ({ p
   await page.locator(".canvas-empty-add").click();
   await page.getByRole("button", { name: "Loop only view" }).click();
   const trigger = page.getByRole("button", { name: "Voicing" });
-  await trigger.click();
-  const panel = page.getByRole("region", { name: "Voicing", exact: true });
-  await expect(panel).toBeVisible();
   await page.getByRole("button", { name: "Play loop" }).click();
-  await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
+  await trigger.click();
+  const panel = page.getByRole("dialog", { name: "Voicing", exact: true });
   await expect(panel).toBeVisible();
+  await expect(page.locator("[data-focus-key='graph-play']")).toHaveAttribute("aria-label", "Pause loop");
+  await panel.getByRole("button", { name: "Close voicing" }).click();
   await page.getByRole("button", { name: "Pause loop" }).click();
 });
 
-test("keyboard controls are collapsed by default and can be opened on mobile", async ({ page }, testInfo) => {
+test("keyboard controls are collapsed and visually hidden on mobile, but keyboard accessible", async ({ page }, testInfo) => {
   await page.goto("/");
   const disclosure = page.locator(".graph-keyboard");
   const summary = disclosure.locator("summary");
@@ -254,7 +297,8 @@ test("keyboard controls are collapsed by default and can be opened on mobile", a
 
   if (testInfo.project.name === "mobile") {
     const mobileDisclosure = page.locator(".graph-keyboard");
-    await mobileDisclosure.locator("summary").click();
+    await mobileDisclosure.locator("summary").focus();
+    await page.keyboard.press("Enter");
     await expect(mobileDisclosure).toHaveAttribute("open", "");
   }
 });
@@ -292,7 +336,8 @@ test("selecting a node adds an outer ring without changing its inner circle", as
   await page.goto("/");
   await page.locator(".canvas-empty-add").click();
   await page.getByRole("button", { name: /Copy .* after itself/ }).click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   const nodes = page.locator("[data-graph-node]");
 
   for (const node of [nodes.first(), nodes.last()]) {
@@ -468,7 +513,7 @@ test("rhythm settings and chord overrides remain connected while looping", async
   await rhythm.getByLabel("Metronome beat spacing").selectOption("eighth");
   await expect(rhythm.getByLabel("Metronome beat spacing")).toBeFocused();
   await expect(page.getByRole("button", { name: "Pause loop" })).toBeVisible();
-  await expect(rhythm.getByText(/Spacing controls clicks or hi-hats/)).toBeVisible();
+  await expect(rhythm.getByText(/Spacing controls clicks or hi-hats/)).toBeHidden();
   const settings = await page.evaluate(() => JSON.parse(localStorage.getItem("sonic-saucepan-settings-v1")));
   expect(settings).toMatchObject({ bpm: 144, timeSignature: "6/8", beatsPerChord: 2, metronomeEnabled: true, metronomeBeat: "eighth" });
   await rhythm.getByRole("button", { name: "Edit selected chord duration" }).click();
@@ -528,7 +573,7 @@ test("releasing a tempo drag outside keeps the surface open; Escape only dismiss
   await page.keyboard.press("Escape");
   await expect(popover(page)).toHaveCount(0);
   await expect(keyButton(page)).toBeFocused();
-  await expect(page.getByRole("button", { name: "Open loop editor" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open loop editor" })).toHaveCount(0);
   await keyButton(page).click();
   await page.mouse.click(2, 2);
   await expect(popover(page)).toHaveCount(0);
@@ -653,7 +698,7 @@ test("mode control pauses playback and blocks graph editing paths", async ({ pag
   const removePosition = await toolbar.locator("[data-focus-key=graph-remove]").boundingBox();
   await page.getByRole("button", { name: "Play loop" }).click();
   const mode = page.locator("[data-action=loop-mode]");
-  await expect(mode).toHaveText("Edit mode → Play chords");
+  await expect(mode).toHaveText("");
   await expect(mode).toHaveAttribute("aria-label", "Edit mode; switch to Play chords");
   await expect(mode.locator("svg")).toBeVisible();
   await mode.click();
@@ -664,7 +709,8 @@ test("mode control pauses playback and blocks graph editing paths", async ({ pag
   await expect(toolbar.locator("[data-focus-key=graph-remove]")).toBeDisabled();
   expect(await toolbar.locator("[data-focus-key=graph-add]").boundingBox()).toEqual(addPosition);
   expect(await toolbar.locator("[data-focus-key=graph-remove]").boundingBox()).toEqual(removePosition);
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   const nodes = page.locator("[data-graph-node]");
   await nodes.first().click();
   await expect(page.locator(".audition-hint")).toContainText("Notes: C – E – G");
@@ -690,6 +736,23 @@ test("playing a node selects it and shows its notes in the graph and chord notes
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
     window.__auditionStarts = 0;
+    window.__graphBodies = [];
+    let currentArc;
+    const arc = CanvasRenderingContext2D.prototype.arc;
+    const fill = CanvasRenderingContext2D.prototype.fill;
+    const fillRect = CanvasRenderingContext2D.prototype.fillRect;
+    CanvasRenderingContext2D.prototype.arc = function (x, y, radius, ...rest) {
+      currentArc = { x, y };
+      return arc.call(this, x, y, radius, ...rest);
+    };
+    CanvasRenderingContext2D.prototype.fillRect = function (...args) {
+      if (this.canvas.classList.contains("webgl-stage")) window.__graphBodies = [];
+      return fillRect.apply(this, args);
+    };
+    CanvasRenderingContext2D.prototype.fill = function (...args) {
+      if (this.canvas.classList.contains("webgl-stage") && this.fillStyle === "#1c303f") window.__graphBodies.push(currentArc);
+      return fill.apply(this, args);
+    };
     const start = OscillatorNode.prototype.start;
     OscillatorNode.prototype.start = function (...args) {
       window.__auditionStarts++;
@@ -716,7 +779,9 @@ test("playing a node selects it and shows its notes in the graph and chord notes
   await page.locator("[data-action=loop-mode]").click();
   const canvas = page.locator(".webgl-stage");
   const box = await canvas.boundingBox();
-  const point = { x: box.x + box.width / 2 - 70, y: box.y + box.height / 2 - 25 };
+  await expect.poll(() => page.evaluate(() => window.__graphBodies.length)).toBe(2);
+  const firstNode = await page.evaluate(() => window.__graphBodies[0]);
+  const point = { x: box.x + firstNode.x, y: box.y + firstNode.y };
   if (testInfo.project.name === "mobile") await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
   await expect(page.locator(".audition-hint")).toContainText("Notes: C – E – G");
@@ -724,7 +789,8 @@ test("playing a node selects it and shows its notes in the graph and chord notes
   const keyboard = await page.locator(".graph-keyboard summary").boundingBox();
   expect(hint.x + hint.width).toBeLessThanOrEqual(keyboard.x);
   await expect.poll(() => page.evaluate(() => window.__auditionStarts)).toBeGreaterThan(0);
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   const nodes = page.locator("[data-graph-node]");
   await expect(nodes.first()).toHaveAttribute("aria-pressed", "true");
   await expect(nodes.last()).toHaveAttribute("aria-pressed", "false");
@@ -736,19 +802,22 @@ test("playing a node selects it and shows its notes in the graph and chord notes
   await expect(page.locator(".audition-hint")).toContainText("muted");
   expect(await page.evaluate(() => window.__auditionStarts)).toBe(starts);
   await nodes.first().click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-chord-notes-summary]")).toContainText("C – E – G");
   await page.getByRole("button", { name: /CHORD NOTES/ }).click();
   await expect(page.locator("[data-chord-notes-body]")).toContainText("C");
   await expect(page.locator("[data-chord-notes-body]")).toContainText("E");
   await expect(page.locator("[data-chord-notes-body]")).toContainText("G");
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await nodes.last().click();
   await expect(page.locator("[data-chord-notes-summary]")).toContainText("D – F# – A");
   await expect(page.locator("[data-chord-notes-body] .chord-note-list")).toHaveText("D – F# – A");
   await nodes.first().click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await page.locator("[data-action=loop-mode]").click();
   await expect(page.locator(".step-chip.selected")).toContainText("D F# A");
   expect(await graph(page)).toEqual(before);
@@ -793,7 +862,8 @@ test("audition sends custom MIDI notes and reports muted or unavailable chords",
   await page.getByRole("dialog", { name: "MIDI", exact: true }).getByLabel("MIDI", { exact: true }).check();
   await page.getByRole("dialog", { name: "MIDI", exact: true }).getByRole("button", { name: "Close settings" }).click();
   await page.locator("[data-action=loop-mode]").click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await page.locator("[data-graph-node]").first().click();
   await expect.poll(() => page.evaluate(() => window.__midiMessages.filter((message) => message[0] === 144).map((message) => message[1]))).toEqual([60, 64, 67]);
   await expect(page.locator(".canvas-hint")).toContainText("Playing");
@@ -806,7 +876,8 @@ test("audition sends custom MIDI notes and reports muted or unavailable chords",
   });
   await page.reload();
   await page.locator("[data-action=loop-mode]").click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await page.locator("[data-graph-node]").first().click();
   await expect(page.locator(".canvas-hint")).toContainText("muted");
 
@@ -818,7 +889,8 @@ test("audition sends custom MIDI notes and reports muted or unavailable chords",
   });
   await page.reload();
   await page.locator("[data-action=loop-mode]").click();
-  await page.locator(".graph-keyboard summary").click();
+  await page.locator(".graph-keyboard summary").focus();
+  await page.keyboard.press("Enter");
   await page.locator("[data-graph-node]").first().click();
   await expect(page.locator(".canvas-hint")).toContainText("unavailable or unplayable");
   await expect(page.locator(".audition-hint")).toContainText("Notes: unavailable");
