@@ -196,8 +196,8 @@ or the keystore.
 
 Build artifacts:
 
-- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.6-debug.apk`
-- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.6.apk`
+- `android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.7-debug.apk`
+- `android/app/build/outputs/apk/release/sonic-saucepan-release-1.0.7.apk`
 - `android/app/build/outputs/bundle/release/app-release.aab`
 
 Names can change with `versionName`; consult `output-metadata.json`.
@@ -209,7 +209,7 @@ for every operation when more than one device is attached. For an emulator,
 start an existing AVD and wait for `getprop sys.boot_completed` to return `1`.
 
 ```bash
-adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.6-debug.apk
+adb -s SERIAL install -r android/app/build/outputs/apk/debug/sonic-saucepan-debug-1.0.7-debug.apk
 adb -s SERIAL shell am start -n com.sonicsaucepan.app.debug/com.sonicsaucepan.app.MainActivity
 ```
 

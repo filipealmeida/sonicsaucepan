@@ -2524,7 +2524,7 @@ button:disabled {
 .perform-modal .settings-panel {
   inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   width: auto;
-  max-width: 900px;
+  max-width: 460px;
   height: fit-content;
   max-height: calc(100% - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
   margin: auto;
@@ -2539,24 +2539,17 @@ button:disabled {
 }
 
 .perform-modal .settings-fields {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 3px 4px;
-}
-
-.perform-modal .settings-fields > :not(.sound-section) {
-  grid-column: 1 / -1;
+  /* Room for the 3px focus outline and its 3px offset inside the scroll clip. */
+  margin: 6px -6px -6px;
+  padding: 6px;
 }
 
 @media (max-width: 700px) {
-  .perform-modal .settings-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   :is(.effects-modal, .equalizer-modal, .voicing-modal, .filters-modal) .settings-panel {
     width: min(460px, calc(100% - 20px));
   }
@@ -2585,14 +2578,6 @@ button:disabled {
   min-width: 0;
   padding: 10px 0 0;
   border-top: 1px solid var(--line);
-}
-
-@media (min-width: 701px) {
-  .perform-modal .sound-section + .sound-section {
-    border-top: 0;
-    border-left: 1px solid var(--line);
-    padding-left: 12px;
-  }
 }
 
 .sound-section h3 {

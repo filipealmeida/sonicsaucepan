@@ -12,16 +12,19 @@ test("sound panels align and shortcuts use the same order in both toolbars", asy
   }
   await page.locator("[data-focus-key='sound']").click();
   const sections = page.getByRole("dialog", { name: "Sound" }).locator(".sound-section");
-  const heights = await sections.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-  expect(heights).toHaveLength(3);
-  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
-  await page.getByRole("dialog", { name: "Sound" }).getByRole("button", { name: "Close Sound" }).click();
-  await page.getByRole("button", { name: "Open app menu" }).click();
-  await page.getByLabel("Show help and hints").check();
-  await page.getByRole("dialog", { name: "App menu" }).getByRole("button", { name: "Close app menu" }).click();
-  await page.locator("[data-focus-key='sound']").click();
-  const expandedHeights = await sections.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-  expect(Math.max(...expandedHeights) - Math.min(...expandedHeights)).toBeLessThanOrEqual(1);
+  const boxes = await sections.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
+  expect(boxes).toHaveLength(3);
+  for (let index = 1; index < boxes.length; index++) {
+    expect(boxes[index].x).toBe(boxes[0].x);
+    expect(boxes[index].width).toBe(boxes[0].width);
+    expect(boxes[index].top).toBeGreaterThanOrEqual(boxes[index - 1].bottom);
+  }
+  const focusRoom = await page.getByLabel("Metronome Sound").evaluate((select) => {
+    const field = select.getBoundingClientRect();
+    const clip = select.closest(".settings-fields").getBoundingClientRect();
+    return Math.min(field.left - clip.left, clip.right - field.right);
+  });
+  expect(focusRoom).toBeGreaterThanOrEqual(6);
 });
 
 test("loop-only play button highlights playback and clears when paused", async ({ page }) => {

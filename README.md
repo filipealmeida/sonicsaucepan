@@ -235,7 +235,7 @@ Never commit the keystore or put its passwords in the repository. The same
 keystore must be kept securely for future app updates. Before each release,
 update `versionName` and increment `versionCode` in
 `frontend/android/app/build.gradle`. Push a matching version tag, for example
-`v1.0.6`; the workflow builds a signed APK and creates or updates that GitHub
+`v1.0.7`; the workflow builds a signed APK and creates or updates that GitHub
 Release with the APK attached.
 
 - Build debug APK, install on first authorized USB Android device, and launch app:
